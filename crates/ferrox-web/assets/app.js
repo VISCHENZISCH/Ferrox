@@ -212,7 +212,7 @@
    * opts : { id, points, series:[{key,color,fill,dash,width,fillOpacity}], type, height, xLabel(p), yFmt(v), tip, fill }
    */
   function timeChart(opts) {
-    const { id, points = [], series, type = "area", height = 260, xLabel, yFmt = fmtCompact, axis = true, fill = false } = opts;
+    const { id, points = [], series, type = "area", height = 260, xLabel, yFmt = fmtCompact, yFmt2 = fmtCompact, axis = true, fill = false } = opts;
     const hstyle = fill ? `min-height:${height}px;flex:1` : `height:${height}px`;
     const n = points.length;
     if (n < 2) {
@@ -221,15 +221,21 @@
     }
     const stacked = type === "bars";
     const vals = (p, s) => Number(p[s.key] || 0);
+    const leftSeries = series.filter((s) => s.axis !== 2);
+    const rightSeries = series.filter((s) => s.axis === 2);
+    const hasRight = rightSeries.length > 0;
     const rawMax = stacked
       ? Math.max(...points.map((p) => sum(series, (s) => vals(p, s))))
-      : Math.max(...points.flatMap((p) => series.map((s) => vals(p, s))), ...(opts.focus ? points.map((p) => Number(p[opts.focus.barKey] || 0)) : [0]));
+      : Math.max(...points.flatMap((p) => leftSeries.map((s) => vals(p, s))), ...(opts.focus ? points.map((p) => Number(p[opts.focus.barKey] || 0)) : [0]));
     const max = niceMax(Math.max(1, rawMax * (opts.focus ? 1.45 : 1.08)));
+    const max2 = niceMax(Math.max(1, (hasRight ? Math.max(...points.flatMap((p) => rightSeries.map((s) => vals(p, s)))) : 0) * 1.08));
     const left = axis ? 46 : 0, bottom = axis ? 26 : 0, top = axis ? 8 : 2;
+    const rightPad = axis && hasRight ? 54 : 0;
     const sz = plotSize[id];
     const W = sz ? sz[0] : 1000, H = sz ? sz[1] : Math.max(40, height - top - bottom);
     const X = (i) => (stacked ? ((i + 0.5) / n) * W : (i / (n - 1)) * W);
     const Y = (v) => H - (v / max) * H;
+    const Y2 = (v) => H - (v / max2) * H;
     const px = (v) => Math.round(v) + 0.5; // lignes de 1 px alignées sur la grille de pixels
 
     let body = "";
@@ -286,7 +292,8 @@
         focusLines = [x0, x1];
       }
       series.forEach((s, k) => {
-        const pts = points.map((p, i) => [X(i), Y(vals(p, s))]);
+        const yf = s.axis === 2 ? Y2 : Y;
+        const pts = points.map((p, i) => [X(i), yf(vals(p, s))]);
         coords[s.key] = pts;
         const line = smooth(pts, H);
         if (s.fill !== false) {
@@ -313,15 +320,16 @@
     body += `<line class="xh" id="xh-${id}" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--muted)" stroke-dasharray="3 4" shape-rendering="crispEdges"/>`;
     if (stacked) body += `<rect class="xh" id="xb-${id}" x="0" y="0" width="${(W / n).toFixed(2)}" height="${H}" rx="5" fill="var(--text)" fill-opacity="0.05"/>`;
 
-    let yl = "", xl = "";
+    let yl = "", yr = "", xl = "";
     if (axis) {
       yl = grid.map((g) => `<span style="position:absolute;left:0;width:${left - 12}px;text-align:right;top:calc(${top}px + (100% - ${top + bottom}px) * ${1 - g} - 7px)">${esc(yFmt(max * g))}</span>`).join("");
+      if (hasRight) yr = grid.map((g) => `<span style="position:absolute;right:0;width:${rightPad - 10}px;text-align:left;top:calc(${top}px + (100% - ${top + bottom}px) * ${1 - g} - 7px);color:${rightSeries[0].color}">${esc(yFmt2(max2 * g))}</span>`).join("");
       const ticks = Math.min(stacked ? 5 : 7, n);
       for (let t = 0; t < ticks; t++) {
         const i = Math.round((t / (ticks - 1)) * (n - 1));
         const xp = X(i) / W;
         const align = t === 0 ? "translateX(0)" : t === ticks - 1 ? "translateX(-100%)" : "translateX(-50%)";
-        xl += `<span style="position:absolute;bottom:0;left:calc(${left}px + (100% - ${left}px) * ${xp});transform:${align};white-space:nowrap">${esc(xLabel ? xLabel(points[i], i) : i)}</span>`;
+        xl += `<span style="position:absolute;bottom:0;left:calc(${left}px + (100% - ${left + rightPad}px) * ${xp});transform:${align};white-space:nowrap">${esc(xLabel ? xLabel(points[i], i) : i)}</span>`;
       }
     }
     const marks = opts.focus && sz ? (() => {
@@ -343,7 +351,8 @@
     return `
       <div class="chart" data-chart="${id}" style="${hstyle}">
         <div class="axis-y" style="position:absolute;inset:0;font-size:11.5px;color:var(--faint);pointer-events:none">${yl}</div>
-        <div class="plot" style="position:absolute;left:${left}px;right:0;top:${top}px;bottom:${bottom}px">
+        ${hasRight ? `<div style="position:absolute;inset:0;font-size:11.5px;pointer-events:none">${yr}</div>` : ""}
+        <div class="plot" style="position:absolute;left:${left}px;right:${rightPad}px;top:${top}px;bottom:${bottom}px">
           <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs>${defs.join("")}</defs>${body}</svg>
           ${dots}${marks}
         </div>
@@ -446,7 +455,7 @@
     const gid = `sp${++sparkSeq}`;
     return `<div class="mini spark">
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-        <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity="0.34"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+        <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity="0.5"/><stop offset="1" stop-color="${color}" stop-opacity="0.02"/></linearGradient></defs>
         <path d="${line} L${W},${H} L0,${H} Z" fill="url(#${gid})"/>
         <path d="${line}" fill="none" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>
       </svg></div>`;
@@ -653,15 +662,14 @@
 
       ${kpiCards(kpis, series)}
 
-      <div class="grid">
-        <section class="panel c8">
+      <section class="panel">
           <div class="panel-head">
             <div>
               <h3 class="panel-title">Trafic : <span class="k1">Requêtes web</span> <span class="vs">VS</span> <span class="k2">DNS</span></h3>
               <div class="panel-sub">Une mesure par seconde · survolez la courbe pour le détail</div>
             </div>
             <div class="panel-tools">
-              <div class="legend"><span><i style="background:var(--s1)"></i>Web</span><span><i style="background:var(--s2)"></i>DNS</span><span style="color:var(--block)"><i class="dash"></i>Bloquées</span></div>
+              <div class="legend"><span><i style="background:var(--s1)"></i>Web</span><span><i style="background:var(--s2)"></i>DNS</span><span style="color:var(--inspect)"><i style="background:var(--inspect)"></i>Activité réseau</span><span style="color:var(--block)"><i class="dash"></i>Bloquées</span></div>
               <div class="seg inline" id="range-seg">
                 <button data-live="60" class="${live === 60 ? "active" : ""}">1 min</button>
                 <button data-live="300" class="${live === 300 ? "active" : ""}">5 min</button>
@@ -674,10 +682,12 @@
             points: series,
             height: chartH,
             series: [
-              { key: "dns", label: "DNS", color: "var(--s2)", fillOpacity: 0.22 },
-              { key: "requests", label: "Web", color: "var(--s1)", fillOpacity: 0.34, width: 2 },
+              { key: "dns", label: "DNS", color: "var(--s2)", fillStyle: "solid", fillOpacity: 0.3, width: 2 },
+              { key: "requests", label: "Web", color: "var(--s1)", fillStyle: "glow", fillOpacity: 0.46, width: 2.2 },
+              { key: "bytes", label: "Activité réseau", color: "var(--inspect)", axis: 2, fill: false, width: 1.8 },
               { key: "blocked", label: "Bloquées", color: "var(--s3)", fill: false, dash: true, width: 1.4 },
             ],
+            yFmt2: (v) => `${fmtBytes(v)}/s`,
             xLabel: (p) => hhmmss(p.t),
             tip: (p, i, all) => {
               const prev = all[i - 1];
@@ -690,21 +700,7 @@
               ], delta);
             },
           })}
-        </section>
-
-        <section class="panel c4">
-          <div class="panel-head">
-            <div><h3 class="panel-title">Profil de détection</h3><div class="panel-sub">Alertes et clients concernés par type</div></div>
-            <div class="legend"><span><i style="background:var(--s1)"></i>Alertes</span><span><i style="background:var(--s2)"></i>Clients</span></div>
-          </div>
-          ${radar(KINDS.map(([, l]) => l), [
-            { values: KINDS.map(([k]) => (clientsByKind[k]?.size || 0) / clientMax), color: "var(--s2)" },
-            { values: KINDS.map(([k]) => (byKind[k] || 0) / kindMax), color: "var(--s1)" },
-          ])}
-          <div class="score-grid">${KINDS.map(([k, l]) => `
-            <div class="score"><span class="score-n ${byKind[k] ? "on" : ""}">${fmtCompact(byKind[k] || 0)}</span><span class="score-l">${esc(l)}</span></div>`).join("")}</div>
-        </section>
-      </div>
+      </section>
 
       <div class="grid">
         <section class="panel c5">
@@ -766,14 +762,14 @@
 
         <section class="panel c5">
           <div class="panel-head"><div><h3 class="panel-title">Débit par seconde</h3><div class="panel-sub">Octets reçus et envoyés</div></div>
-            <div class="legend"><span><i style="background:var(--s1)"></i>Reçus</span><span><i style="background:var(--s2)"></i>Envoyés</span></div></div>
+            <div class="legend"><span><i style="background:var(--inspect)"></i>Reçus</span><span><i style="background:var(--s2)"></i>Envoyés</span></div></div>
           ${timeChart({
             id: "bw",
             points: series.slice(-40),
             height: 230,
             series: [
-              { key: "bytes_down", label: "Reçus", color: "var(--s1)", fillStyle: "glow", fillOpacity: 0.3, width: 2 },
-              { key: "bytes_up", label: "Envoyés", color: "var(--s2)", fillStyle: "fade", fillOpacity: 0.24, width: 2 },
+              { key: "bytes_down", label: "Reçus", color: "var(--inspect)", fillStyle: "glow", fillOpacity: 0.46, width: 2.2 },
+              { key: "bytes_up", label: "Envoyés", color: "var(--s2)", fillStyle: "fade", fillOpacity: 0.28, width: 2 },
             ],
             yFmt: (v) => (v ? fmtBytes(v) : "0"),
             xLabel: (p) => hhmmss(p.t),
@@ -784,6 +780,21 @@
           })}
         </section>
       </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div><h3 class="panel-title">Profil de détection</h3><div class="panel-sub">Alertes et clients concernés par type</div></div>
+          <div class="legend"><span><i style="background:var(--s1)"></i>Alertes</span><span><i style="background:var(--s2)"></i>Clients distincts</span></div>
+        </div>
+        <div class="detect-row">
+          <div class="detect-radar">${radar(KINDS.map(([, l]) => l), [
+            { values: KINDS.map(([k]) => (clientsByKind[k]?.size || 0) / clientMax), color: "var(--s2)" },
+            { values: KINDS.map(([k]) => (byKind[k] || 0) / kindMax), color: "var(--s1)" },
+          ])}</div>
+          <div class="score-grid wide">${KINDS.map(([k, l]) => `
+            <div class="score"><span class="score-n ${byKind[k] ? "on" : ""}">${fmtCompact(byKind[k] || 0)}</span><span class="score-l">${esc(l)}</span></div>`).join("")}</div>
+        </div>
+      </section>
 
       <section class="panel flush">
         <div class="panel-head"><div><h3 class="panel-title">Flux en direct</h3><div class="panel-sub">Dernières requêtes vues par le proxy</div></div>
@@ -846,7 +857,7 @@
         timeChart({
           id: "tr-histo", height: 170, points: series.slice(-40),
           series: [
-            { key: "allowed", color: "var(--s1)", fillStyle: "fade", fillOpacity: 0.34, width: 2 },
+            { key: "allowed", color: "var(--s1)", fillStyle: "glow", fillOpacity: 0.46, width: 2.2 },
             { key: "blocked", color: "var(--block)", fill: false, width: 1.8 },
           ],
           xLabel: (p) => hhmmss(p.t),
@@ -892,7 +903,7 @@
       ${chartPanel(`<div><h3 class="panel-title">Requêtes DNS par seconde</h3><div class="panel-sub">40 dernières secondes</div></div>`,
         timeChart({
           id: "dns-histo", height: 170, points: (s.series || []).slice(-40),
-          series: [{ key: "dns", color: "var(--s2)", fillStyle: "solid", fillOpacity: 0.28, width: 2 }],
+          series: [{ key: "dns", color: "var(--s2)", fillStyle: "glow", fillOpacity: 0.44, width: 2.2 }],
           xLabel: (p) => hhmmss(p.t),
           tip: (p) => tipHtml(hhmmss(p.t), `${fmtNum(p.dns)} req/s`, []),
         }))}
@@ -1058,7 +1069,7 @@
           <div class="panel-head"><div><h3 class="panel-title">Alertes par période</h3><div class="panel-sub">Nombre d'alertes par intervalle</div></div></div>
           ${timeChart({
             id: "hist-al", points: pts, height: 190,
-            series: [{ key: "alerts", color: "var(--block)", fillStyle: "glow", fillOpacity: 0.3, width: 2 }],
+            series: [{ key: "alerts", color: "var(--block)", fillStyle: "glow", fillOpacity: 0.46, width: 2.2 }],
             xLabel: lbl,
             tip: (p) => tipHtml(lbl(p), `${fmtNum(p.alerts)} alertes`, []),
           })}

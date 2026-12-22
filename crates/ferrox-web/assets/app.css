@@ -60,12 +60,12 @@
   --block: #F6465D;
   --warn: #FF8A3D;
   --crit: #FF4FB8;
-  --inspect: #22D3EE;
+  --inspect: #22C55E;
 
-  /* séries des graphiques (jamais des états) */
-  --s1: #A78BFA;
-  --s2: #60A5FA;
-  --s3: #F6465D;
+  /* séries des graphiques : couleurs pures et distinctes */
+  --s1: #FF7A1A;
+  --s2: #2E8BFF;
+  --s3: #FF2E55;
 
   --grid: rgba(255, 255, 255, 0.05);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
@@ -107,11 +107,11 @@
   --block: #CF304A;
   --warn: #D9661F;
   --crit: #B0247A;
-  --inspect: #0E7490;
+  --inspect: #12A150;
 
-  --s1: #7C3AED;
-  --s2: #2563EB;
-  --s3: #CF304A;
+  --s1: #E8690A;
+  --s2: #1D6FE0;
+  --s3: #E11D48;
 
   --grid: rgba(17, 17, 24, 0.06);
   --shadow: 0 12px 28px rgba(17, 17, 24, 0.12);
@@ -660,6 +660,11 @@ code, pre, kbd, .mono, textarea.code {
 .radar svg { width: 100%; height: 100%; overflow: visible; }
 .radar text { fill: var(--muted); font-size: 11px; font-family: "Figtree", sans-serif; }
 .score-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.detect-row { display: flex; gap: 30px; align-items: center; flex-wrap: wrap; padding: 4px 0; }
+.detect-radar { flex: 0 0 300px; max-width: 300px; }
+.detect-radar .radar { max-width: 300px; }
+.score-grid.wide { flex: 1 1 380px; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 18px; }
+@media (max-width: 1000px) { .score-grid.wide { grid-template-columns: 1fr 1fr; } }
 .score { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .score-n {
   min-width: 30px;
