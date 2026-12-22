@@ -192,21 +192,23 @@
       : ["ok", `${st?.rules_loaded ?? 0} actives`];
 
     const items = [
-      ["Proxy", proxyAddr ? "ok" : "faint", proxyAddr || "désactivé", "settings"],
-      ["DNS", dnsAddr ? "ok" : "faint", dnsAddr || "désactivé", "settings"],
-      ["Interception TLS", tls[0], tls[1], "settings"],
-      ["Listes de blocage", lists[0], lists[1], "filter"],
-      ["Règles de détection", rules[0], rules[1], "rules"],
-      ["API et métriques", apiAddr ? "ok" : "faint", apiAddr || "désactivée", "settings"],
+      ["Proxy", proxyAddr ? "ok" : "faint", proxyAddr || "désactivé", "settings", "svc-indigo", "server"],
+      ["DNS", dnsAddr ? "ok" : "faint", dnsAddr || "désactivé", "settings", "svc-blue", "dns"],
+      ["Interception TLS", tls[0], tls[1], "settings", "svc-green", "shield"],
+      ["Listes de blocage", lists[0], lists[1], "filter", "svc-amber", "filter"],
+      ["Règles de détection", rules[0], rules[1], "rules", "svc-cyan", "rules"],
+      ["API et métriques", apiAddr ? "ok" : "faint", apiAddr || "désactivée", "settings", "svc-violet", "chart"],
     ];
 
     return `
       <div class="status-strip">
-        ${items.map(([lbl, dotCls, val, to], idx) => `
-          ${idx > 0 ? `<div class="vdivider"></div>` : ""}
-          <button class="service-item" data-jump="${to}">
-            <div class="service-label">${esc(lbl)}</div>
-            <div class="service-val"><span class="dot ${dotCls}"></span><span>${esc(val)}</span></div>
+        ${items.map(([lbl, dotCls, val, to, themeCls, ico]) => `
+          <button class="service-item ${themeCls}" data-jump="${to}">
+            <span class="service-orb"><span class="ico" data-ico="${ico}"></span></span>
+            <div class="service-meta">
+              <div class="service-label">${esc(lbl)}</div>
+              <div class="service-val"><span class="dot ${dotCls}"></span><span>${esc(val)}</span></div>
+            </div>
           </button>
         `).join("")}
       </div>
@@ -762,6 +764,7 @@
     else if (state.page === "settings") view.innerHTML = renderSettings();
 
     bindViewEvents();
+    applyIcons();
     if (activeId && $(activeId) && ["tr-q", "dns-q", "al-q"].includes(activeId)) {
       const el = $(activeId);
       el.focus();

@@ -48,11 +48,14 @@ L'application de bureau a besoin d'un pilote graphique Vulkan, Metal, DirectX 12
 cargo build --release
 ./target/release/ferrox      # application de bureau (Linux, Windows, macOS)
 ./target/release/ferroxd     # service sans interface
+./target/release/ferrox-web  # service avec interface web (http://127.0.0.1:8080/)
 ```
 
 Réglez ensuite le navigateur ou le système sur le proxy `127.0.0.1:3128`. Le DNS écoute sur `127.0.0.1:5335`.
 
 Commandes du service : `ferroxd [run | init | check | update-lists | ca | version] [-c config.toml]`.
+
+Options de l’interface web : `ferrox-web [-c config.toml] [-w 127.0.0.1:8080]`.
 
 ## Configuration
 
@@ -71,13 +74,14 @@ iptables -t nat -A PREROUTING -i <lan> -p tcp --dport 80  -j REDIRECT --to-port 
 iptables -t nat -A PREROUTING -i <lan> -p tcp --dport 443 -j REDIRECT --to-port 8443
 ```
 
-**Raccourcis** : `Ctrl+1` à `Ctrl+6` pour changer de page, `Ctrl+T` pour le thème, `Ctrl+P` pour mettre en pause.
+**Raccourcis** : `Ctrl+1` à `Ctrl+8` pour changer de page (`Ctrl+1` à `Ctrl+6` sur bureau), `Ctrl+T` pour le thème, `Ctrl+P` pour mettre en pause.
 
 ## Structure
 
 ```
 crates/ferrox-core      moteur : proxy, DNS, filtrage, détection, journaux
-crates/ferrox-desktop   interface (iced)
+crates/ferrox-desktop   interface de bureau (iced)
+crates/ferrox-web       interface web et serveur HTTP d'administration
 crates/ferrox-cli       service ferroxd
 ```
 

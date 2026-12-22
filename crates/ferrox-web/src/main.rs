@@ -87,18 +87,21 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
 
-    rt.block_on(async move {
+    let state_srv = Arc::clone(&state);
+    let res = rt.block_on(async move {
         let listener = TcpListener::bind(listen_addr).await?;
         let bound = listener.local_addr()?;
         eprintln!("interface web    http://{bound}/");
         tokio::select! {
-            _ = serve(listener, state.clone()) => {}
+            _ = serve(listener, state_srv) => {}
             _ = shutdown_signal() => {
                 eprintln!("\narrêt en cours…");
             }
         }
         Ok::<_, anyhow::Error>(())
-    })?;
+    });
 
-    Ok(())
+    rt.shutdown_timeout(std::time::Duration::from_millis(500));
+    drop(state);
+    res
 }

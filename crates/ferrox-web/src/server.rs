@@ -61,6 +61,8 @@ fn desktop_icon(name: &str) -> Option<&'static str> {
         "key" => include_str!("../../ferrox-desktop/assets/icons/key.svg"),
         "shield" => include_str!("../../ferrox-desktop/assets/icons/shield.svg"),
         "check" => include_str!("../../ferrox-desktop/assets/icons/check.svg"),
+        "server" => include_str!("../../ferrox-desktop/assets/icons/server.svg"),
+        "chart" => include_str!("../../ferrox-desktop/assets/icons/chart.svg"),
         "sliders" => include_str!("../../ferrox-desktop/assets/icons/sliders.svg"),
         _ => return None,
     })
