@@ -6,11 +6,18 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVe
 ## [Non publié]
 
 ### Ajouté
-- Page « À propos » : version, technologies, feuille de route, auteur et contacts.
-- Console : protection contre le DNS rebinding et les écritures d'un autre site.
+- Page « À propos » : version, technologies, feuille de route, auteur et contacts, avec les logos de marque fidèles.
+- Console : protection contre le DNS rebinding (en-tête Host) et contre les écritures d'un autre site (Origin), plus une limite de taille du corps des requêtes.
+- Vue d'ensemble : troisième série « Activité réseau » (débit en octets/s) sur un second axe, en plus de Web et DNS.
 
 ### Modifié
-- Console web redessinée : barre latérale, indicateurs, courbes lissées et histogrammes avec infobulles, radar, jauge, carte de chaleur ; cartes en verre aux coins discrets (6 à 10 px) ; police Figtree et logotype Unbounded.
+- Console web redessinée en grille « bento » : barre latérale, indicateurs en cartes de verre aux coins discrets (6 à 10 px), fil d'activité en direct.
+- Graphiques temps réel dessinés au pixel près et passés en courbes d'aire remplies (styles dégradé, uni, lumineux) au lieu d'histogrammes ; mini-courbes dans les cartes.
+- Répartition des alertes par type en diagramme circulaire ; indices en jauges annulaires ; graphique de pointe dans l'historique ; carte de chaleur.
+- Courbe « Trafic web VS DNS » sur toute la largeur, profil de détection déplacé en bas.
+- Palette des graphiques en couleurs pures et distinctes : orange (web), bleu (DNS), vert (réseau), rouge (bloquées).
+- Typographie : interface Figtree, logotype Unbounded, titres de section IBM Plex Mono, chiffres JetBrains Mono.
+- Bloc moteur « En direct » posé sur la barre latérale, avec le chrono de disponibilité.
 
 ### Supprimé
 - Application de bureau (`ferrox`, crate `ferrox-desktop`) : Ferrox s'utilise désormais par la console web `ferrox-web` ou le service `ferroxd`.
