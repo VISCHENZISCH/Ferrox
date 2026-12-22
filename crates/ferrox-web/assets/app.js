@@ -59,6 +59,8 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) =>
     String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // Accord français : 0 et 1 au singulier.
+  const plural = (n, one, many) => `${fmtNum(n)} ${Math.abs(n) >= 2 ? many : one}`;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const sum = (arr, f) => arr.reduce((a, x) => a + Number(f(x) || 0), 0);
 
@@ -261,7 +263,7 @@
       });
     }
     body += `<line class="xh" id="xh-${id}" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--muted)" stroke-dasharray="3 4" shape-rendering="crispEdges"/>`;
-    if (stacked) body += `<rect class="xh" id="xb-${id}" x="0" y="0" width="${(W / n).toFixed(2)}" height="${H}" rx="6" fill="var(--text)" fill-opacity="0.05"/>`;
+    if (stacked) body += `<rect class="xh" id="xb-${id}" x="0" y="0" width="${(W / n).toFixed(2)}" height="${H}" rx="5" fill="var(--text)" fill-opacity="0.05"/>`;
 
     let yl = "", xl = "";
     if (axis) {
@@ -471,8 +473,8 @@
       ["Proxy", "server", "#6366F1", proxy ? "ok" : "off", proxy || "désactivé", "settings"],
       ["DNS", "dns", "#3B82F6", dns ? "ok" : "off", dns || "désactivé", "settings"],
       ["Interception TLS", "shield", "#10B981", st.mitm ? "ok" : "off", st.mitm ? `déchiffrement actif${st.ca_days_left != null ? ` · CA ${st.ca_days_left} j` : ""}` : "tunnel seulement", "settings"],
-      ["Listes de blocage", "list", "#F59E0B", (st.filter_domains || 0) > 0 ? ((st.filter_errors || []).length ? "warn" : "ok") : "off", `${fmtNum(st.filter_domains || 0)} domaines`, "filter"],
-      ["Règles de détection", "rules", "#06B6D4", st.rules_error ? "danger" : st.rules_loaded ? "ok" : "off", st.rules_error ? "erreur de syntaxe" : `${st.rules_loaded || 0} actives`, "rules"],
+      ["Listes de blocage", "list", "#F59E0B", (st.filter_domains || 0) > 0 ? ((st.filter_errors || []).length ? "warn" : "ok") : "off", plural(st.filter_domains || 0, "domaine", "domaines"), "filter"],
+      ["Règles de détection", "rules", "#06B6D4", st.rules_error ? "danger" : st.rules_loaded ? "ok" : "off", st.rules_error ? "erreur de syntaxe" : plural(st.rules_loaded || 0, "active", "actives"), "rules"],
       ["API et métriques", "chart", "#A855F7", api ? "ok" : "off", api || "désactivée", "settings"],
     ];
     return `<div class="svc-row">${items.map(([name, icon, hue, dot, val, to]) => `
@@ -493,7 +495,7 @@
     const hot = sev[2] + sev[3];
 
     const kpis = [
-      ["Requêtes web", `${fmtNum(t.blocked)} bloquées · ${fmtNum(t.active_connections)} actives`, fmtCompact(t.requests), "var(--s1)", "requests"],
+      ["Requêtes web", `${plural(t.blocked, "bloquée", "bloquées")} · ${plural(t.active_connections, "active", "actives")}`, fmtCompact(t.requests), "var(--s1)", "requests"],
       ["Requêtes DNS", `${fmtPct(pct(t.dns_cached, t.dns_queries))} servies du cache`, fmtCompact(t.dns_queries), "var(--s2)", "dns"],
       ["Débit réel", `↑ ${fmtBytes(state.rateUp)}/s · total ${fmtBytes(t.bytes_up + t.bytes_down)}`, `${fmtBytes(state.rateDown)}/s`, "var(--text)", "bytes"],
       ["Alertes", hot ? `${fmtNum(hot)} ${hot > 1 ? "hautes ou critiques" : "haute ou critique"}` : "aucune alerte grave", fmtNum(t.alerts), t.alerts ? "var(--block)" : "var(--text)", "alerts"],
@@ -1114,14 +1116,14 @@
         state.listUpdateBusy = true; render();
         try {
           const r = await api("/api/v1/filter/update-lists", { method: "POST" });
-          toast(`Listes mises à jour : ${fmtNum(r.total_domains)} domaines`);
+          toast(`Listes mises à jour : ${plural(r.total_domains, "domaine", "domaines")}`);
           await poll(true);
         } catch (e) { toast(e.message, "err"); } finally { state.listUpdateBusy = false; render(); }
       });
       on("btn-reload-filter", "click", async () => {
         try {
           const r = await api("/api/v1/filter/reload", { method: "POST" });
-          toast(`Filtrage rechargé : ${fmtNum(r.total_domains)} domaines`);
+          toast(`Filtrage rechargé : ${plural(r.total_domains, "domaine", "domaines")}`);
           await poll(true);
         } catch (e) { toast(e.message, "err"); }
       });
@@ -1352,6 +1354,7 @@
     switchPage("traffic");
   });
 
+  $("token-form").addEventListener("submit", (e) => e.preventDefault());
   $("token-submit").addEventListener("click", () => {
     state.token = $("token-input").value.trim();
     sessionStorage.setItem("ferrox_token", state.token);
@@ -1363,7 +1366,6 @@
     clearTimeout(resizeT);
     resizeT = setTimeout(() => { if (document.querySelector(".chart[data-chart]")) render(); }, 120);
   });
-  $("token-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("token-submit").click(); });
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement?.tagName || "")) {

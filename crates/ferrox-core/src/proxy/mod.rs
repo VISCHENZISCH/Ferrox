@@ -240,6 +240,7 @@ fn html_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 fn block_page(host: &str, r: &BlockReason) -> Response<ProxyBody> {

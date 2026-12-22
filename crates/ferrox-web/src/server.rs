@@ -1,7 +1,7 @@
 //! Serveur HTTP de ferrox-web : interface statique embarquée + API d'observation et d'administration.
 
 use bytes::Bytes;
-use ferrox_core::access::{client_allowed, Cidr};
+use ferrox_core::access::{client_allowed, host_header_safe, origin_matches_host, Cidr};
 use ferrox_core::api::metrics_text;
 use ferrox_core::detect::rules::RuleSet;
 use ferrox_core::engine::check_config;
@@ -148,20 +148,20 @@ fn token_ok(expected: &str, header: Option<&HeaderValue>) -> bool {
     diff == 0
 }
 
+/// Lit le corps en s'arrêtant à `MAX_BODY_BYTES` : un envoi énorme est refusé pendant la
+/// lecture, sans être d'abord chargé en mémoire.
 async fn read_body(req: Request<Incoming>) -> Result<Bytes, (StatusCode, String)> {
-    let collected = req
-        .into_body()
+    match http_body_util::Limited::new(req.into_body(), MAX_BODY_BYTES)
         .collect()
         .await
-        .map_err(|e| (StatusCode::BAD_REQUEST, format!("corps illisible : {e}")))?;
-    let bytes = collected.to_bytes();
-    if bytes.len() > MAX_BODY_BYTES {
-        return Err((
+    {
+        Ok(c) => Ok(c.to_bytes()),
+        Err(e) if e.is::<http_body_util::LengthLimitError>() => Err((
             StatusCode::PAYLOAD_TOO_LARGE,
             "corps trop volumineux".to_string(),
-        ));
+        )),
+        Err(e) => Err((StatusCode::BAD_REQUEST, format!("corps illisible : {e}"))),
     }
-    Ok(bytes)
 }
 
 #[derive(Serialize)]
@@ -181,6 +181,29 @@ struct RulesUpdate {
 async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
+
+    // Sans jeton, seule une adresse IP ou localhost est acceptée dans Host (« DNS
+    // rebinding ») ; une écriture doit venir de la console elle-même (même origine).
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok());
+    let has_token = state.token.as_deref().is_some_and(|t| !t.is_empty());
+    if !has_token && !host_header_safe(host) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "hôte refusé : utilisez une adresse IP, localhost ou configurez un jeton",
+        );
+    }
+    if method != Method::GET && method != Method::HEAD {
+        let origin = req
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|h| h.to_str().ok());
+        if !origin_matches_host(origin, host) {
+            return error(StatusCode::FORBIDDEN, "requête d'un autre site refusée");
+        }
+    }
 
     // Assets statiques publics pour permettre l'affichage de la page et la saisie éventuelle du jeton.
     if method == Method::GET || method == Method::HEAD {

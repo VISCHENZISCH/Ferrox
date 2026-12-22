@@ -12,7 +12,7 @@
 //!
 //! Accès limité aux réseaux autorisés, jeton `Authorization: Bearer …` facultatif.
 
-use crate::access::{client_allowed, Cidr};
+use crate::access::{client_allowed, host_header_safe, Cidr};
 use crate::event::now_ms;
 use crate::history::HistoryReader;
 use crate::stats::{SnapshotOpts, Stats};
@@ -248,6 +248,17 @@ pub fn metrics_text(stats: &Stats, info: &EngineInfo) -> String {
 }
 
 async fn route(req: Request<Incoming>, ctx: Arc<ApiCtx>) -> Response<Body> {
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok());
+    let has_token = ctx.token.as_deref().is_some_and(|t| !t.is_empty());
+    if !has_token && !host_header_safe(host) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "hôte refusé : utilisez une adresse IP, localhost ou configurez un jeton",
+        );
+    }
     if let Some(tok) = ctx.token.as_deref().filter(|t| !t.is_empty()) {
         if !token_ok(tok, req.headers().get(header::AUTHORIZATION)) {
             let mut r = error(StatusCode::UNAUTHORIZED, "jeton manquant ou invalide");

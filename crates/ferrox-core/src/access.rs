@@ -95,6 +95,47 @@ pub fn client_allowed(ip: IpAddr, allow: &[Cidr]) -> bool {
 }
 
 /// CONNECT limité aux ports listés (443 et 8443 par défaut, comme Squid).
+/// Partie « hôte » d'un en-tête `Host` ou d'une origine, sans port ni crochets IPv6.
+fn host_part(h: &str) -> &str {
+    let h = h.trim();
+    if let Some(rest) = h.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or("");
+    }
+    // Une adresse IPv6 sans crochets n'a pas de port : on la garde entière.
+    if h.matches(':').count() > 1 {
+        return h;
+    }
+    h.rsplit_once(':').map_or(h, |(host, _)| host)
+}
+
+/// Protection contre le « DNS rebinding » des interfaces d'administration sans jeton :
+/// seul un en-tête `Host` adresse IP ou `localhost` est accepté. Un site malveillant qui
+/// fait pointer son propre nom vers 127.0.0.1 envoie son nom dans `Host` et est refusé.
+pub fn host_header_safe(host: Option<&str>) -> bool {
+    let Some(h) = host.map(host_part) else {
+        // HTTP/1.0 sans Host : pas un navigateur.
+        return true;
+    };
+    let h = h.trim_end_matches('.').to_ascii_lowercase();
+    h == "localhost" || h.ends_with(".localhost") || h.parse::<IpAddr>().is_ok()
+}
+
+/// Requête d'écriture venue d'un autre site (formulaire ou `fetch` d'une page tierce) :
+/// l'en-tête `Origin`, s'il est présent, doit désigner le même hôte que `Host`.
+pub fn origin_matches_host(origin: Option<&str>, host: Option<&str>) -> bool {
+    let Some(origin) = origin else { return true };
+    if origin == "null" {
+        return false;
+    }
+    let Some(authority) = origin
+        .split_once("://")
+        .map(|(_, a)| a.trim_end_matches('/'))
+    else {
+        return false;
+    };
+    host.is_some_and(|h| h.trim().eq_ignore_ascii_case(authority))
+}
+
 pub fn connect_port_allowed(port: u16, allowed: &[u16]) -> bool {
     allowed.contains(&port)
 }
@@ -208,6 +249,33 @@ impl BypassCache {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn host_header_blocks_rebinding_names() {
+        assert!(host_header_safe(Some("127.0.0.1:8080")));
+        assert!(host_header_safe(Some("localhost:8080")));
+        assert!(host_header_safe(Some("[::1]:8080")));
+        assert!(host_header_safe(Some("192.168.1.5")));
+        assert!(host_header_safe(None));
+        assert!(!host_header_safe(Some("evil.example:8080")));
+        assert!(!host_header_safe(Some("127.0.0.1.nip.io")));
+    }
+
+    #[test]
+    fn origin_must_match_host() {
+        assert!(origin_matches_host(None, Some("127.0.0.1:8080")));
+        assert!(origin_matches_host(
+            Some("http://127.0.0.1:8080"),
+            Some("127.0.0.1:8080")
+        ));
+        assert!(!origin_matches_host(
+            Some("https://evil.example"),
+            Some("127.0.0.1:8080")
+        ));
+        assert!(!origin_matches_host(Some("null"), Some("127.0.0.1:8080")));
+        assert!(!origin_matches_host(Some("http://127.0.0.1:8080"), None));
+    }
+
     use super::*;
 
     fn ip(s: &str) -> IpAddr {

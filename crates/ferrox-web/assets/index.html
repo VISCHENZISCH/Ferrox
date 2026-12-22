@@ -85,15 +85,16 @@
   <div id="toast-container" class="toast-container"></div>
 
   <div id="auth-modal" class="modal hidden">
-    <div class="modal-card">
+    <form class="modal-card" id="token-form" autocomplete="on">
       <div class="modal-ico"><span class="ico" data-ico="key"></span></div>
       <h2>Authentification requise</h2>
       <p class="muted small">Un jeton Bearer est configuré dans <code>[api] token</code>.</p>
-      <input type="password" id="token-input" class="input" placeholder="Jeton Bearer…">
+      <input type="text" name="username" value="ferrox" autocomplete="username" hidden>
+      <input type="password" id="token-input" class="input" name="token" autocomplete="current-password" placeholder="Jeton Bearer…">
       <div class="modal-actions">
-        <button class="btn btn-primary" id="token-submit">Valider</button>
+        <button type="submit" class="btn btn-primary" id="token-submit">Valider</button>
       </div>
-    </div>
+    </form>
   </div>
 
   <script src="/assets/app.js"></script>
