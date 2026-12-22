@@ -271,26 +271,20 @@ code, pre, kbd, .mono, textarea.code {
 
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
 
+/* Moteur en direct : posé à même le panneau de gauche, sans fond propre. */
 .engine-box {
-  position: relative;
-  padding: 14px 14px 12px;
-  border-radius: var(--r-lg);
-  background:
-    radial-gradient(120% 90% at 0% 0%, rgba(255, 255, 255, 0.16), transparent 55%),
-    linear-gradient(160deg, #8B5CF6 0%, #6D28D9 55%, #4C1D95 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 24px -10px rgba(76, 29, 149, 0.7);
-  color: #fff;
+  padding: 16px 8px 14px;
+  border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 4px;
 }
-.engine-name { font-family: "Unbounded", "Figtree", sans-serif; font-size: 11px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; color: rgba(255, 255, 255, 0.82); padding-left: 0.2em; }
-.engine-clock { font-family: "Unbounded", "Figtree", sans-serif; font-size: 25px; font-weight: 600; letter-spacing: 0; line-height: 1.2; margin-top: 6px; white-space: nowrap; }
+.engine-name { font-family: "Unbounded", "Figtree", sans-serif; font-size: 11px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; color: var(--brand-ink, var(--brand)); padding-left: 0.2em; }
+.engine-clock { font-family: "Unbounded", "Figtree", sans-serif; font-size: 25px; font-weight: 600; line-height: 1.2; margin-top: 6px; white-space: nowrap; color: var(--text); }
 .engine-clock i { display: inline-block; width: 0.74em; text-align: center; font-style: normal; }
-.engine-sub { font-size: 12px; color: rgba(255, 255, 255, 0.72); font-variant-numeric: tabular-nums; }
+.engine-sub { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .engine-actions { display: flex; justify-content: center; gap: 10px; margin-top: 10px; }
 .engine-btn {
   position: relative;
@@ -301,14 +295,14 @@ code, pre, kbd, .mono, textarea.code {
   transition: transform 0.12s ease, filter 0.12s ease;
 }
 .engine-btn .ico { width: 17px; height: 17px; }
-.engine-btn:hover { filter: brightness(1.06); }
+.engine-btn:hover { filter: brightness(1.08); }
 .engine-btn:active { transform: scale(0.95); }
-.engine-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.engine-btn.light { background: #fff; color: #4C1D95; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); }
-.engine-btn.alert { background: linear-gradient(180deg, #F43F5E, #E11D48); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 2px 6px rgba(0, 0, 0, 0.25); }
-.engine-btn b { position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #fff; color: #E11D48; font-size: 10.5px; font-weight: 700; line-height: 18px; text-align: center; }
-.engine-box.paused { background: linear-gradient(160deg, #3F3F46, #27272A); }
-.engine-box.offline { background: linear-gradient(160deg, #52525B, #3F3F46); }
+.engine-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.engine-btn.light { background: var(--pill-bg); color: var(--pill-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+.engine-btn.alert { background: linear-gradient(180deg, #F43F5E, #E11D48); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 1px 2px rgba(0, 0, 0, 0.3); }
+.engine-btn b { position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--pill-bg); color: #E11D48; font-size: 10.5px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--side); }
+.engine-box.paused .engine-name { color: var(--warn); }
+.engine-box.offline .engine-name { color: var(--block); }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--faint); }
 .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
