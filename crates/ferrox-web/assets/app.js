@@ -82,6 +82,12 @@
   const pct = (a, b) => (b > 0 ? (a / b) * 100 : 0);
   const fmtPct = (v) => `${v >= 10 || v === 0 ? Math.round(v) : v.toFixed(1).replace(".", ",")} %`;
 
+  function fmtClock(s) {
+    const sec = Math.max(0, Math.floor(Number(s || 0)));
+    const d = Math.floor(sec / 86400), p2 = (v) => String(v).padStart(2, "0");
+    const hms = `${p2(Math.floor((sec % 86400) / 3600))}:${p2(Math.floor((sec % 3600) / 60))}:${p2(sec % 60)}`;
+    return d > 0 ? `${d} j ${hms}` : hms;
+  }
   function fmtUptime(s) {
     const sec = Number(s || 0);
     const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
@@ -1302,18 +1308,22 @@
   function updateChrome() {
     const s = state.snapshot, st = state.status;
     if (!s) return;
-    $("uptime-pill").textContent = fmtUptime(s.uptime_s);
+    $("uptime-pill").textContent = fmtClock(s.uptime_s);
     const n = s.totals.alerts;
     $("nav-alerts").textContent = n > 999 ? "999+" : n;
     $("nav-alerts").classList.toggle("hidden", n === 0);
     $("bell-dot").classList.toggle("hidden", n === 0);
     state.ratePeak = Math.max(state.ratePeak * 0.995, state.rateDown + state.rateUp, 1);
-    $("engine-meter-fill").style.width = `${clamp(((state.rateDown + state.rateUp) / state.ratePeak) * 100, 2, 100)}%`;
-    $("engine-sub").textContent = `${fmtNum(s.totals.active_connections)} connexions · ${fmtBytes(state.rateDown + state.rateUp)}/s`;
+    $("engine-sub").textContent = `${fmtBytes(state.rateDown + state.rateUp)}/s · ${plural(s.totals.active_connections, "connexion", "connexions")}`;
+    $("engine-alerts-n").textContent = n > 99 ? "99+" : n;
+    $("engine-alerts-n").classList.toggle("hidden", n === 0);
     if (st?.version) $("side-version").textContent = `Proxy · DNS · v${st.version}`;
     if (st?.version) $("crumb-ver").textContent = st.version;
     $("status-dot").className = `dot ${!state.online ? "danger" : state.paused ? "warn" : "ok pulse"}`;
     $("status-label").textContent = !state.online ? "Hors ligne" : state.paused ? "En pause" : "En direct";
+    const box = $("status-dot").closest(".engine-box");
+    box.classList.toggle("paused", state.online && state.paused);
+    box.classList.toggle("offline", !state.online);
   }
 
   /* ── Chargements ────────────────────────────────────────── */
@@ -1397,7 +1407,10 @@
     $("btn-pause").classList.toggle("paused", p);
     $("pause-label").textContent = p ? "Reprendre" : "Pause";
     $("pause-ico").setAttribute("data-ico", p ? "play" : "pause");
+    $("engine-pause-ico").setAttribute("data-ico", p ? "play" : "pause");
+    $("engine-pause").title = p ? "Reprendre (Ctrl+P)" : "Mettre en pause (Ctrl+P)";
     applyIcons($("btn-pause"));
+    applyIcons($("engine-pause"));
     updateChrome();
     if (!p) poll();
   }
@@ -1414,6 +1427,8 @@
   $("brand-home").addEventListener("click", () => switchPage("overview"));
   $("btn-alerts-bell").addEventListener("click", () => switchPage("alerts"));
   $("btn-pause").addEventListener("click", () => setPaused(!state.paused));
+  $("engine-pause").addEventListener("click", () => setPaused(!state.paused));
+  $("engine-alerts").addEventListener("click", () => $("btn-alerts-bell").click());
   $("btn-menu").addEventListener("click", () => $("side").classList.toggle("open"));
 
   $("global-search").addEventListener("keydown", (e) => {

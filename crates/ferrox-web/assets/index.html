@@ -41,10 +41,13 @@
           <div class="engine-row">
             <span class="dot ok" id="status-dot"></span>
             <span class="engine-name" id="status-label">En direct</span>
-            <span class="engine-up mono" id="uptime-pill">—</span>
           </div>
-          <div class="engine-meter"><span id="engine-meter-fill"></span></div>
+          <div class="engine-clock num" id="uptime-pill">00:00:00</div>
           <div class="engine-sub" id="engine-sub">Connexion au moteur…</div>
+          <div class="engine-actions">
+            <button type="button" class="engine-btn light" id="engine-pause" title="Mettre en pause ou reprendre (Ctrl+P)"><span class="ico" id="engine-pause-ico" data-ico="pause"></span></button>
+            <button type="button" class="engine-btn alert" id="engine-alerts" title="Voir les alertes"><span class="ico" data-ico="alert"></span><b id="engine-alerts-n" class="hidden">0</b></button>
+          </div>
         </div>
         <div class="side-group">Apparence</div>
         <div class="seg" id="theme-seg">
