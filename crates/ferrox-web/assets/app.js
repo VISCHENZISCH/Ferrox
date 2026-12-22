@@ -164,7 +164,13 @@
     if (s === "tunnel") return `<span class="badge muted plain">TUNNEL</span>`;
     return `<span class="badge muted plain">HTTP</span>`;
   }
+  const KIND_COLORS = {
+    beacon: "#F6465D", exfiltration: "#FF8A3D", suspicious_user_agent: "#A78BFA",
+    dns_dga: "#60A5FA", dns_tunnel: "#22D3EE", dns_nx_storm: "#FF4FB8",
+    threat_blocked: "#FBBF24", rule: "#2EBD85",
+  };
   const kindLabel = (k) => (KINDS.find(([id]) => id === k) || [k, k])[1];
+  const kindColor = (k, i = 0) => KIND_COLORS[k] || ["#A78BFA", "#60A5FA", "#22D3EE", "#FBBF24", "#2EBD85", "#FF8A3D", "#F6465D", "#FF4FB8"][i % 8];
 
   /* ── Graphiques ─────────────────────────────────────────── */
   const charts = {};
@@ -456,6 +462,44 @@
         </div>
       </section>`;
     }).join("")}</div>`;
+  }
+
+  // Diagramme circulaire (donut) : une part par catégorie, trou au centre avec le total.
+  // entries = [[clé, valeur, libellé, couleur], ...]
+  function donutChart(entries, centerLabel) {
+    const items = entries.filter((e) => e[1] > 0);
+    const total = sum(entries, (e) => e[1]);
+    const cx = 100, cy = 100, R = 72, W = 28, T0 = -Math.PI / 2, TAU = Math.PI * 2;
+    const pt = (a) => `${(cx + R * Math.cos(a)).toFixed(3)},${(cy + R * Math.sin(a)).toFixed(3)}`;
+    const arc = (a0, a1) => `M${pt(a0)} A${R},${R} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(a1)}`;
+    let g = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="var(--ring-track)" stroke-width="${W}"/>`;
+    if (total > 0 && items.length === 1) {
+      g += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${items[0][3]}" stroke-width="${W}"/>`;
+    } else if (total > 0) {
+      const gap = 0.045;
+      let a = T0;
+      items.forEach((e) => {
+        const span = (e[1] / total) * TAU;
+        if (span - gap > 0.01) g += `<path d="${arc(a + gap / 2, a + span - gap / 2)}" fill="none" stroke="${e[3]}" stroke-width="${W}"/>`;
+        a += span;
+      });
+    }
+    const legend = entries.map((e) => {
+      const on = e[1] > 0;
+      return `<div class="donut-leg ${on ? "" : "off"}">
+        <span class="donut-dot" style="background:${on ? e[3] : "var(--ring-track)"}"></span>
+        <span class="donut-leg-l">${esc(e[2])}</span>
+        <span class="donut-leg-v num">${fmtNum(e[1])}</span>
+        <span class="donut-leg-p">${total ? fmtPct(pct(e[1], total)) : "—"}</span>
+      </div>`;
+    }).join("");
+    return `<div class="donut-wrap">
+      <div class="donut">
+        <svg viewBox="0 0 200 200" shape-rendering="geometricPrecision">${g}</svg>
+        <div class="donut-center"><div class="donut-total num">${fmtNum(total)}</div><div class="donut-sub">${esc(centerLabel)}</div></div>
+      </div>
+      <div class="donut-legend">${legend}</div>
+    </div>`;
   }
 
   // Jauge annulaire : couronne fine segmentée à l'extérieur, arc épais hachuré à
@@ -864,7 +908,7 @@
     const rows = (s.alerts || []).filter((a) => (sevF === "all" || a.severity === sevF) && (!q || `${a.client} ${a.target} ${a.detail} ${a.kind} ${a.rule_name || ""}`.toLowerCase().includes(q))).slice().reverse();
     const sev = s.alerts_by_severity || [0, 0, 0, 0];
     const byKind = (s.alerts_by_kind || []).slice().sort((a, b) => b[1] - a[1]);
-    const kMax = Math.max(1, ...byKind.map(([, v]) => v));
+    const byKindMap = Object.fromEntries(byKind);
 
     return `
       ${kpiCards(SEV.slice().reverse().map(([, l, c], j) => {
@@ -872,9 +916,9 @@
         return [l, v ? `${fmtPct(pct(v, tot))} des alertes` : "aucune alerte", fmtNum(v), v ? c : "", null, "alert", pct(v, tot)];
       }))}
       ${chartPanel(`<div><h3 class="panel-title">Répartition par type</h3><div class="panel-sub">${plural(s.totals.alerts, "alerte", "alertes")} depuis le démarrage</div></div>`,
-        `<div class="bars" style="gap:9px">${byKind.map(([k, v]) => `
-          <div class="bar-row"><span class="bar-name">${esc(kindLabel(k))}</span><span class="bar-val">${fmtNum(v)}</span>
-            <span class="bar-track" style="height:6px"><span class="a" style="width:${(v / kMax) * 100}%"></span></span></div>`).join("") || `<div class="loading small" style="padding:20px">Aucune alerte détectée</div>`}</div>`)}
+        s.totals.alerts
+          ? donutChart(KINDS.map(([k, l], i) => [k, byKindMap[k] || 0, l, kindColor(k, i)]), plural(s.totals.alerts, "alerte", "alertes"))
+          : `<div class="loading small" style="padding:30px">Aucune alerte détectée</div>`)}
       <section class="panel flush">
         ${listToolbar("al", state.alertsFilter.q, "Filtrer cible, client, détail…", `
           <select class="input" id="al-sev" style="width:170px">

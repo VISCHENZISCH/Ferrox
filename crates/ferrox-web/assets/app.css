@@ -600,6 +600,23 @@ code, pre, kbd, .mono, textarea.code {
   border: 1px solid color-mix(in srgb, var(--c) 32%, transparent);
 }
 .ring-cell > .sring-pill { margin-top: -2px; }
+
+/* Diagramme circulaire des alertes par type */
+.donut-wrap { display: flex; align-items: center; gap: 32px; padding: 14px 20px 20px; flex-wrap: wrap; }
+.donut { position: relative; width: 196px; height: 196px; flex: 0 0 auto; }
+.donut svg { width: 100%; height: 100%; }
+.donut svg path, .donut svg circle { transition: stroke-dasharray 0.5s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.donut-total { font-size: 34px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; color: var(--text); }
+.donut-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.donut-legend { flex: 1 1 260px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 22px; min-width: 240px; }
+.donut-leg { display: grid; grid-template-columns: 12px 1fr auto auto; align-items: center; gap: 9px; padding: 7px 2px; border-bottom: 1px solid var(--line); }
+.donut-leg.off { opacity: 0.4; }
+.donut-dot { width: 10px; height: 10px; border-radius: 3px; }
+.donut-leg-l { font-size: 13.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.donut-leg-v { font-size: 14px; font-weight: 650; color: var(--text); }
+.donut-leg-p { font-size: 12px; color: var(--muted); min-width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) { .donut-legend { grid-template-columns: 1fr; } }
 .ring-lbl { font-size: 13px; color: var(--muted); text-align: center; }
 .ring-lbl b { color: var(--text); font-weight: 600; }
 
