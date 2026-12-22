@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ferrox</title>
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="/assets/logo.svg" alt="Ferrox" class="brand-logo">
+        <div class="brand-meta">
+          <div class="brand-name">Ferrox</div>
+          <div class="brand-sub" id="version-label">v0.2.0</div>
+        </div>
+      </div>
+      <div class="hdivider"></div>
+
+      <nav class="nav" id="nav">
+        <div class="nav-group-label">SURVEILLANCE</div>
+        <button class="nav-item active" data-page="overview">
+          <span class="ico" data-ico="overview"></span><span>Vue d'ensemble</span>
+        </button>
+        <button class="nav-item" data-page="traffic">
+          <span class="ico" data-ico="traffic"></span><span>Trafic web</span>
+        </button>
+        <button class="nav-item" data-page="dns">
+          <span class="ico" data-ico="dns"></span><span>DNS</span>
+        </button>
+        <button class="nav-item" data-page="alerts">
+          <span class="ico" data-ico="alert"></span><span>Alertes</span>
+          <span class="badge-count" id="nav-alerts-count">0</span>
+        </button>
+
+        <div class="nav-group-label">ANALYSE</div>
+        <button class="nav-item" data-page="history">
+          <span class="ico" data-ico="history"></span><span>Historique</span>
+        </button>
+        <button class="nav-item" data-page="rules">
+          <span class="ico" data-ico="rules"></span><span>Règles</span>
+        </button>
+
+        <div class="nav-group-label">CONFIGURATION</div>
+        <button class="nav-item" data-page="filter">
+          <span class="ico" data-ico="filter"></span><span>Filtrage</span>
+        </button>
+        <button class="nav-item" data-page="settings">
+          <span class="ico" data-ico="settings"></span><span>Paramètres</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="hdivider"></div>
+        <div class="sidebar-uptime">
+          <span class="muted small" id="uptime-pill">Démarré depuis —</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="vdivider"></div>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 class="page-title" id="page-title">Vue d'ensemble</h1>
+          <div class="page-sub" id="page-subtitle">Ce qui traverse le réseau, en direct</div>
+        </div>
+        <div class="topbar-right">
+          <div class="search-box">
+            <span class="ico ico-sm" data-ico="search"></span>
+            <input type="text" id="global-search" placeholder="Rechercher un hôte, un client, une URL">
+          </div>
+          <button class="live-pill" id="btn-pause" title="Mettre en pause / Reprendre (Ctrl+P)">
+            <span class="live-dot-wrap" id="status-dot-wrap"><span class="live-dot ok" id="status-dot"></span></span>
+            <span id="status-label">En direct</span>
+            <span class="muted small" id="status-sub"></span>
+          </button>
+          <button class="icon-btn" id="btn-theme" title="Changer de thème (Ctrl+T)">
+            <span class="ico" id="theme-ico" data-ico="sun"></span>
+          </button>
+        </div>
+      </header>
+      <div class="hdivider"></div>
+
+      <div id="toast-container" class="toast-container"></div>
+
+      <section id="view" class="view"></section>
+    </main>
+  </div>
+
+  <div id="auth-modal" class="modal hidden">
+    <div class="modal-card">
+      <h2>Authentification requise</h2>
+      <p class="muted small">Un jeton Bearer est configuré dans <code>[api] token</code>.</p>
+      <input type="password" id="token-input" class="input" placeholder="Jeton Bearer…">
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="token-submit">Valider</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>
