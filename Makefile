@@ -31,7 +31,7 @@ cov:
 
 dist: release     ## archive Linux dans dist/
 	mkdir -p dist/ferrox-$(VERSION)-linux-x86_64
-	cp target/release/ferrox target/release/ferroxd README.md LICENSE CHANGELOG.md \
+	cp target/release/ferrox-web target/release/ferroxd README.md LICENSE CHANGELOG.md \
 	   config/ferrox.example.toml packaging/ferroxd.service dist/ferrox-$(VERSION)-linux-x86_64/
 	tar -C dist -czf dist/ferrox-$(VERSION)-linux-x86_64.tar.gz ferrox-$(VERSION)-linux-x86_64
 	cd dist && sha256sum ferrox-$(VERSION)-linux-x86_64.tar.gz > ferrox-$(VERSION)-linux-x86_64.tar.gz.sha256

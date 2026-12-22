@@ -285,14 +285,24 @@ impl Engine {
                     .with_access(dns_allow.clone(), cfg.dns.max_tcp_clients),
                 );
                 let addr = resolve_addr(&cfg.dns.listen)?;
-                let udp = UdpSocket::bind(addr)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("DNS UDP {} : {e}", cfg.dns.listen))?;
-                // Port 0 : TCP prend le même port que celui attribué à UDP.
-                let tcp_addr = udp.local_addr()?;
-                let tcp = TcpListener::bind(tcp_addr)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("DNS TCP {} : {e}", cfg.dns.listen))?;
+                // Port 0 : TCP prend le même port que celui attribué à UDP. Ce port peut déjà
+                // être pris en TCP par un autre programme : on retente alors sur un autre port.
+                let mut attempt = 0;
+                let (udp, tcp, tcp_addr) = loop {
+                    attempt += 1;
+                    let udp = UdpSocket::bind(addr)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("DNS UDP {} : {e}", cfg.dns.listen))?;
+                    let tcp_addr = udp.local_addr()?;
+                    match TcpListener::bind(tcp_addr).await {
+                        Ok(tcp) => break (udp, tcp, tcp_addr),
+                        Err(e)
+                            if addr.port() == 0
+                                && attempt < 8
+                                && e.kind() == std::io::ErrorKind::AddrInUse => {}
+                        Err(e) => anyhow::bail!("DNS TCP {} : {e}", cfg.dns.listen),
+                    }
+                };
                 warn_exposure("DNS", tcp_addr, &dns_allow);
                 listeners.push(("DNS UDP/TCP".into(), tcp_addr.to_string()));
                 tokio::spawn(dns::run_udp(Arc::new(udp), ctx.clone()));

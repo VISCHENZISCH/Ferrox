@@ -3,6 +3,14 @@
 Toutes les évolutions notables de Ferrox sont décrites ici.
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Modifié
+- Console web redessinée : barre latérale, indicateurs, courbes lissées et histogrammes avec infobulles, radar, jauge, carte de chaleur ; cartes en verre, rayons de 12 à 20 px ; police Figtree et logotype Unbounded.
+
+### Supprimé
+- Application de bureau (`ferrox`, crate `ferrox-desktop`) : Ferrox s'utilise désormais par la console web `ferrox-web` ou le service `ferroxd`.
+
 ## [0.2.0] - 2026-11-10
 
 Version « Rempart » : sécuriser l'exposition. Aucun constat critique ou majeur du cahier des charges ne reste ouvert.

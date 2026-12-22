@@ -250,7 +250,7 @@ fn block_page(host: &str, r: &BlockReason) -> Response<ProxyBody> {
 :root{{--bg:#F7F7F8;--panel:#fff;--line:#E7E7EA;--text:#18181B;--muted:#63636B;--brand:#6D3FD9;--block:#CF304A}}\
 @media (prefers-color-scheme:dark){{:root{{--bg:#0D0D0D;--panel:#141414;--line:#252525;--text:#EDEDED;--muted:#A0A0A0;--brand:#A78BFA;--block:#F0566B}}}}\
 *{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;\
-background:var(--bg);color:var(--text);font:15px/1.55 'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif}}\
+background:var(--bg);color:var(--text);font:15px/1.55 'Figtree',system-ui,-apple-system,'Segoe UI',sans-serif}}\
 main{{width:100%;max-width:520px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}}\
 header{{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid var(--line);font-weight:600}}\
 header b{{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:#7C3AED;color:#fff;font-size:13px}}\

@@ -1,14 +1,34 @@
 (() => {
+  "use strict";
+
   const PAGES = {
-    overview: { title: "Proxy & DNS Ferrox", sub: "Surveillance réseau en direct" },
+    overview: { title: "Vue d'ensemble", sub: "Surveillance réseau en direct" },
     traffic: { title: "Trafic web", sub: "Requêtes HTTP et HTTPS vues par le proxy" },
     dns: { title: "DNS", sub: "Requêtes de noms reçues par le résolveur" },
     alerts: { title: "Alertes", sub: "Comportements suspects détectés" },
     history: { title: "Historique", sub: "Activité et alertes conservées sur disque" },
+    filter: { title: "Filtrage", sub: "Listes, exceptions et types de fichiers" },
     rules: { title: "Règles", sub: "Détections personnalisées décrites en TOML" },
-    filter: { title: "Filtrage", sub: "Listes, catégories, exceptions et types de fichiers" },
-    settings: { title: "Paramètres", sub: "Écoute, interception, journaux et API" },
+    settings: { title: "Paramètres", sub: "Écoute, interception, détection et journaux" },
   };
+  const ORDER = ["overview", "traffic", "dns", "alerts", "history", "filter", "rules", "settings"];
+
+  const KINDS = [
+    ["beacon", "Balise C2"],
+    ["exfiltration", "Exfiltration"],
+    ["suspicious_user_agent", "User-Agent"],
+    ["dns_dga", "DGA"],
+    ["dns_tunnel", "Tunnel DNS"],
+    ["dns_nx_storm", "NXDOMAIN"],
+    ["threat_blocked", "Menace"],
+    ["rule", "Règle"],
+  ];
+  const SEV = [
+    ["low", "Faible", "var(--faint)"],
+    ["medium", "Moyenne", "var(--warn)"],
+    ["high", "Haute", "var(--block)"],
+    ["critical", "Critique", "var(--crit)"],
+  ];
 
   const state = {
     page: "overview",
@@ -20,66 +40,69 @@
     prevTotals: null,
     rateUp: 0,
     rateDown: 0,
+    ratePeak: 1,
+    liveRange: Number(localStorage.getItem("ferrox_range")) || 60,
     trafficFilter: { q: "", action: "all" },
     dnsFilter: { q: "", action: "all" },
     alertsFilter: { q: "", severity: "all" },
     historyRange: "24h",
     historyData: null,
+    heatData: null,
     configData: null,
     rulesData: null,
     listUpdateBusy: false,
+    hover: null,
+    online: true,
   };
 
-  document.documentElement.setAttribute("data-theme", state.theme);
-
+  /* ── Outils ─────────────────────────────────────────────── */
   const $ = (id) => document.getElementById(id);
   const esc = (v) =>
     String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const sum = (arr, f) => arr.reduce((a, x) => a + Number(f(x) || 0), 0);
 
   function fmtBytes(b) {
     const n = Number(b || 0);
     if (n < 1024) return `${n} o`;
-    if (n < 1048576) return `${(n / 1024).toFixed(1)} Ko`;
-    if (n < 1073741824) return `${(n / 1048576).toFixed(1)} Mo`;
-    return `${(n / 1073741824).toFixed(2)} Go`;
+    if (n < 1048576) return `${(n / 1024).toFixed(1).replace(".", ",")} Ko`;
+    if (n < 1073741824) return `${(n / 1048576).toFixed(1).replace(".", ",")} Mo`;
+    return `${(n / 1073741824).toFixed(2).replace(".", ",")} Go`;
   }
-
-  function fmtNum(n) {
-    return Number(n || 0).toLocaleString("fr-FR");
+  const fmtNum = (n) => Number(n || 0).toLocaleString("fr-FR");
+  function fmtCompact(n) {
+    const v = Number(n || 0);
+    if (v >= 1e6) return `${(v / 1e6).toFixed(2).replace(".", ",")} M`;
+    if (v >= 1e4) return `${(v / 1e3).toFixed(1).replace(".", ",")} k`;
+    return fmtNum(v);
   }
+  const pct = (a, b) => (b > 0 ? (a / b) * 100 : 0);
+  const fmtPct = (v) => `${v >= 10 || v === 0 ? Math.round(v) : v.toFixed(1).replace(".", ",")} %`;
 
   function fmtUptime(s) {
     const sec = Number(s || 0);
-    const d = Math.floor(sec / 86400);
-    const h = Math.floor((sec % 86400) / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    if (d > 0) return `${d}j ${h}h`;
-    if (h > 0) return `${h}h ${m}m`;
-    return `${m}m ${sec % 60}s`;
+    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return `${d} j ${h} h`;
+    if (h > 0) return `${h} h ${String(m).padStart(2, "0")}`;
+    return `${m} min ${String(sec % 60).padStart(2, "0")}`;
   }
-
-  function fmtTime(ms) {
-    if (!ms) return "—";
-    return new Date(ms).toLocaleTimeString("fr-FR", { hour12: false });
-  }
-
-  function fmtDateTime(ms) {
-    if (!ms) return "—";
-    return new Date(ms).toLocaleString("fr-FR", { hour12: false });
-  }
+  const fmtTime = (ms) => (ms ? new Date(ms).toLocaleTimeString("fr-FR", { hour12: false }) : "—");
+  const fmtDateTime = (ms) =>
+    ms ? new Date(ms).toLocaleString("fr-FR", { hour12: false, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+  const hhmmss = (sec) => new Date(sec * 1000).toLocaleTimeString("fr-FR", { hour12: false });
+  const hhmm = (sec) => new Date(sec * 1000).toLocaleTimeString("fr-FR", { hour12: false, hour: "2-digit", minute: "2-digit" });
 
   function toast(msg, kind = "ok") {
-    const box = $("toast-container");
     const el = document.createElement("div");
     el.className = `toast ${kind}`;
-    el.textContent = msg;
-    box.appendChild(el);
-    setTimeout(() => el.remove(), 3500);
+    el.innerHTML = `<span class="ico ico-sm" style="--m:url(/assets/icons/${kind === "err" ? "alert" : "check"}.svg)"></span>${esc(msg)}`;
+    $("toast-container").appendChild(el);
+    setTimeout(() => el.remove(), 3600);
   }
 
   async function api(path, opts = {}) {
     const headers = { ...(opts.headers || {}) };
-    if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+    if (state.token) headers.Authorization = `Bearer ${state.token}`;
     if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
     const res = await fetch(path, { ...opts, headers });
     if (res.status === 401) {
@@ -89,44 +112,20 @@
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-    if (!res.ok) {
-      throw new Error((data && data.error) || `Erreur HTTP ${res.status}`);
-    }
+    if (!res.ok) throw new Error((data && data.error) || `Erreur HTTP ${res.status}`);
     return data;
   }
 
-  function renderChart(points, valueKey, secondaryKey = null) {
-    if (!points || points.length < 2) {
-      return `<div class="muted small" style="padding:24px 0;text-align:center;">En attente de données…</div>`;
-    }
-    const w = 720, h = 160, pad = 10;
-    const maxVal = Math.max(1, ...points.map((p) => Number(p[valueKey] || 0) + Number(secondaryKey ? p[secondaryKey] || 0 : 0)));
-    const stepX = (w - pad * 2) / (points.length - 1);
-    const toY = (v) => h - pad - ((v / maxVal) * (h - pad * 2));
-
-    const pts1 = points.map((p, i) => `${(pad + i * stepX).toFixed(1)},${toY(Number(p[valueKey] || 0)).toFixed(1)}`).join(" ");
-    const area1 = `${pad},${h - pad} ${pts1} ${(pad + (points.length - 1) * stepX).toFixed(1)},${h - pad}`;
-
-    let secPath = "";
-    if (secondaryKey) {
-      const pts2 = points.map((p, i) => `${(pad + i * stepX).toFixed(1)},${toY(Number(p[secondaryKey] || 0)).toFixed(1)}`).join(" ");
-      secPath = `<polyline fill="none" stroke="var(--danger)" stroke-width="1.8" points="${pts2}" />`;
-    }
-
-    return `
-      <svg viewBox="0 0 ${w} ${h}" class="chart-box" preserveAspectRatio="none">
-        <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" stroke="var(--line)" />
-        <line x1="${pad}" y1="${pad}" x2="${w - pad}" y2="${pad}" stroke="var(--line)" stroke-dasharray="3 3" />
-        <polygon fill="var(--accent)" fill-opacity="0.16" points="${area1}" />
-        <polyline fill="none" stroke="var(--accent-ink)" stroke-width="2" points="${pts1}" />
-        ${secPath}
-      </svg>
-    `;
+  function applyIcons(root = document) {
+    root.querySelectorAll("[data-ico]").forEach((el) => {
+      el.style.setProperty("--m", `url(/assets/icons/${el.getAttribute("data-ico")}.svg)`);
+    });
   }
+  const ico = (name, cls = "") => `<span class="ico ${cls}" data-ico="${name}"></span>`;
+  const KPI_ICO = { requests: "traffic", dns: "dns", bytes: "pulse", bytes_down: "pulse", alerts: "alert" };
 
   function downloadBlob(filename, mime, content) {
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(new Blob([content], { type: mime }));
     const a = document.createElement("a");
     a.href = url;
     a.download = filename;
@@ -138,465 +137,726 @@
     const s = state.snapshot;
     if (!s) return;
     const rows = kind === "traffic" ? s.recent_http : kind === "dns" ? s.recent_dns : s.alerts;
-    if (format === "json") {
-      downloadBlob(`ferrox-${kind}.json`, "application/json", JSON.stringify(rows, null, 2));
-      return;
-    }
-    if (!rows || !rows.length) { toast("Aucune donnée à exporter", "err"); return; }
+    if (format === "json") return downloadBlob(`ferrox-${kind}.json`, "application/json", JSON.stringify(rows, null, 2));
+    if (!rows || !rows.length) return toast("Aucune donnée à exporter", "err");
     const keys = Object.keys(rows[0]);
     const csv = [keys.join(","), ...rows.map((r) => keys.map((k) => JSON.stringify(r[k] ?? "")).join(","))].join("\n");
     downloadBlob(`ferrox-${kind}.csv`, "text/csv;charset=utf-8", csv);
   }
 
-  function actionBadge(action) {
-    return action === "block"
-      ? `<span class="badge danger">Bloqué</span>`
-      : `<span class="badge ok">Autorisé</span>`;
-  }
-
+  const actionBadge = (a) => (a === "block" ? `<span class="badge danger">Bloqué</span>` : `<span class="badge ok">Autorisé</span>`);
   function severityBadge(sev) {
-    const map = { low: ["Faible", "muted"], medium: ["Moyenne", "warn"], high: ["Haute", "danger"], critical: ["Critique", "crit"] };
-    const [lbl, cls] = map[sev] || [sev, "muted"];
-    return `<span class="badge ${cls}">${esc(lbl)}</span>`;
+    const m = { low: ["Faible", "muted"], medium: ["Moyenne", "warn"], high: ["Haute", "danger"], critical: ["Critique", "crit"] };
+    const [l, c] = m[sev] || [sev, "muted"];
+    return `<span class="badge ${c}">${esc(l)}</span>`;
   }
-
   function schemeBadge(s) {
-    if (s === "https") return `<span class="badge inspect">HTTPS</span>`;
-    if (s === "tunnel") return `<span class="badge muted">TUNNEL</span>`;
-    return `<span class="badge muted">HTTP</span>`;
+    if (s === "https") return `<span class="badge inspect plain">HTTPS</span>`;
+    if (s === "tunnel") return `<span class="badge muted plain">TUNNEL</span>`;
+    return `<span class="badge muted plain">HTTP</span>`;
   }
+  const kindLabel = (k) => (KINDS.find(([id]) => id === k) || [k, k])[1];
 
-  function applyIcons() {
-    document.querySelectorAll("[data-ico]").forEach((el) => {
-      const name = el.getAttribute("data-ico");
-      const url = `url(/assets/icons/${name}.svg)`;
-      el.style.webkitMaskImage = url;
-      el.style.maskImage = url;
-    });
-  }
-  applyIcons();
+  /* ── Graphiques ─────────────────────────────────────────── */
+  const charts = {};
 
-  function fmtCompact(n) {
-    const v = Number(n || 0);
-    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2).replace(".", ",")}M`;
-    if (v >= 1_000) return `${(v / 1_000).toFixed(2).replace(".", ",")}K`;
-    return String(v);
-  }
+  // Taille réelle (px) de chaque zone de tracé, mesurée après le rendu : les graphiques
+  // sont dessinés au pixel près au lieu d'être étirés, d'où des barres et des aires nettes.
+  const plotSize = {};
 
-  function smoothPath(pts) {
+  // Courbe lissée (Catmull-Rom → Bézier), points de contrôle bornés à la hauteur du tracé.
+  function smooth(pts, H = 100) {
     if (!pts.length) return "";
-    if (pts.length === 1) return `M ${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
-    let d = `M ${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    const f = (v) => v.toFixed(2);
+    let d = `M${f(pts[0][0])},${f(pts[0][1])}`;
     for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[Math.max(0, i - 1)];
-      const p1 = pts[i];
-      const p2 = pts[i + 1];
-      const p3 = pts[Math.min(pts.length - 1, i + 2)];
-      const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
-      const cp1y = p1[1] + (p2[1] - p0[1]) / 6;
-      const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
-      const cp2y = p2[1] - (p3[1] - p1[1]) / 6;
-      d += ` C ${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+      const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const t = 0.18;
+      const c1x = p1[0] + (p2[0] - p0[0]) * t, c1y = p1[1] + (p2[1] - p0[1]) * t;
+      const c2x = p2[0] - (p3[0] - p1[0]) * t, c2y = p2[1] - (p3[1] - p1[1]) * t;
+      d += ` C${f(c1x)},${f(clamp(c1y, 0, H))} ${f(c2x)},${f(clamp(c2y, 0, H))} ${f(p2[0])},${f(p2[1])}`;
     }
     return d;
   }
 
-  function renderDualWaveChart(points) {
-    if (!points || points.length < 2) {
-      return `<div class="muted small" style="padding:56px 0;text-align:center;">En attente de trafic…</div>`;
+  // Rectangle aux coins supérieurs arrondis (sommet d'une barre).
+  function topRounded(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h);
+    return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+  }
+
+  function niceMax(v) {
+    if (v <= 4) return 4;
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    const n = v / p;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+  }
+
+  /**
+   * Graphique temporel : aires lissées ("area") ou barres empilées ("bars").
+   * opts : { id, points, series:[{key,color,fill,dash,width,fillOpacity}], type, height, xLabel(p), yFmt(v), tip, fill }
+   */
+  function timeChart(opts) {
+    const { id, points = [], series, type = "area", height = 260, xLabel, yFmt = fmtCompact, axis = true, fill = false } = opts;
+    const hstyle = fill ? `min-height:${height}px;flex:1` : `height:${height}px`;
+    const n = points.length;
+    if (n < 2) {
+      charts[id] = null;
+      return `<div class="chart" style="${hstyle}"><div class="chart-empty">En attente de données…</div></div>`;
     }
-    const w = 440, h = 170, topPad = 18, botPad = 0;
-    const maxV = Math.max(2, ...points.map((p) => Math.max(Number(p.requests || 0), Number(p.dns || 0))));
-    const stepX = w / (points.length - 1);
-    const toY = (v) => (h - botPad - 8) - ((v / maxV) * (h - topPad - botPad - 12));
+    const stacked = type === "bars";
+    const vals = (p, s) => Number(p[s.key] || 0);
+    const rawMax = stacked
+      ? Math.max(...points.map((p) => sum(series, (s) => vals(p, s))))
+      : Math.max(...points.flatMap((p) => series.map((s) => vals(p, s))));
+    const max = niceMax(Math.max(1, rawMax * 1.08));
+    const left = axis ? 46 : 0, bottom = axis ? 26 : 0, top = axis ? 8 : 2;
+    const sz = plotSize[id];
+    const W = sz ? sz[0] : 1000, H = sz ? sz[1] : Math.max(40, height - top - bottom);
+    const X = (i) => (stacked ? ((i + 0.5) / n) * W : (i / (n - 1)) * W);
+    const Y = (v) => H - (v / max) * H;
+    const px = (v) => Math.round(v) + 0.5; // lignes de 1 px alignées sur la grille de pixels
 
-    const ptsReq = points.map((p, i) => [i * stepX, toY(Number(p.requests || 0))]);
-    const ptsDns = points.map((p, i) => [i * stepX, toY(Number(p.dns || 0))]);
-    const ptsBlk = points.map((p, i) => [i * stepX, toY(Number(p.blocked || 0))]);
+    let body = "";
+    const grid = [0, 0.25, 0.5, 0.75, 1];
+    body += grid.map((g) => `<line x1="0" x2="${W}" y1="${px(H - g * H - (g === 0 ? 1 : 0))}" y2="${px(H - g * H - (g === 0 ? 1 : 0))}" stroke="var(--grid)" shape-rendering="crispEdges" ${g === 0 ? "" : 'stroke-dasharray="2 4"'}/>`).join("");
 
-    const lineReq = smoothPath(ptsReq);
-    const lineDns = smoothPath(ptsDns);
-    const lineBlk = smoothPath(ptsBlk);
-    const areaOf = (line) => `${line} L ${w},${h} L 0,${h} Z`;
-
-    let peakIdx = 0;
-    for (let i = 1; i < ptsReq.length; i++) {
-      if (ptsReq[i][1] < ptsReq[peakIdx][1]) peakIdx = i;
+    const defs = [];
+    const coords = {};
+    if (stacked) {
+      const slot = W / n;
+      const bw = Math.max(2, Math.min(28, Math.round(slot * 0.62)));
+      const r = Math.min(4, bw / 2.5);
+      const base = new Array(n).fill(0);
+      const tops = new Array(n).fill(-1);
+      series.forEach((s, k) => points.forEach((p, i) => { if (vals(p, s) > 0) tops[i] = k; }));
+      // Repères discrets quand une seconde est vide : l'histogramme garde son rythme.
+      body += `<g fill="var(--grid)">${points.map((p, i) => tops[i] < 0 ? `<rect x="${Math.round(X(i) - bw / 2)}" y="${H - 3}" width="${bw}" height="2" rx="1"/>` : "").join("")}</g>`;
+      series.forEach((s, k) => {
+        body += `<g fill="${s.color}">`;
+        points.forEach((p, i) => {
+          const v = vals(p, s);
+          if (v <= 0) return;
+          const y1 = Math.round(Y(base[i] + v)), y0 = Math.round(Y(base[i]));
+          base[i] += v;
+          const x = Math.round(X(i) - bw / 2), h = Math.max(2, y0 - y1);
+          body += tops[i] === k
+            ? `<path d="${topRounded(x, y0 - h, bw, h, r)}"/>`
+            : `<rect x="${x}" y="${y0 - h}" width="${bw}" height="${h}"/>`;
+        });
+        body += `</g>`;
+      });
+    } else {
+      series.forEach((s, k) => {
+        const pts = points.map((p, i) => [X(i), Y(vals(p, s))]);
+        coords[s.key] = pts;
+        const line = smooth(pts, H);
+        if (s.fill !== false) {
+          const gid = `g-${id}-${k}`;
+          const o = s.fillOpacity ?? 0.26;
+          defs.push(`<linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s.color}" stop-opacity="${o}"/><stop offset="0.6" stop-color="${s.color}" stop-opacity="${(o * 0.35).toFixed(3)}"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/></linearGradient>`);
+          body += `<path d="${line} L${W},${H} L0,${H} Z" fill="url(#${gid})"/>`;
+        }
+        body += `<path d="${line}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? 'stroke-dasharray="5 4"' : ""}/>`;
+      });
     }
-    const peak = ptsReq[peakIdx];
+    body += `<line class="xh" id="xh-${id}" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--muted)" stroke-dasharray="3 4" shape-rendering="crispEdges"/>`;
+    if (stacked) body += `<rect class="xh" id="xb-${id}" x="0" y="0" width="${(W / n).toFixed(2)}" height="${H}" rx="6" fill="var(--text)" fill-opacity="0.05"/>`;
 
+    let yl = "", xl = "";
+    if (axis) {
+      yl = grid.map((g) => `<span style="position:absolute;left:0;width:${left - 12}px;text-align:right;top:calc(${top}px + (100% - ${top + bottom}px) * ${1 - g} - 7px)">${esc(yFmt(max * g))}</span>`).join("");
+      const ticks = Math.min(stacked ? 5 : 7, n);
+      for (let t = 0; t < ticks; t++) {
+        const i = Math.round((t / (ticks - 1)) * (n - 1));
+        const xp = X(i) / W;
+        const align = t === 0 ? "translateX(0)" : t === ticks - 1 ? "translateX(-100%)" : "translateX(-50%)";
+        xl += `<span style="position:absolute;bottom:0;left:calc(${left}px + (100% - ${left}px) * ${xp});transform:${align};white-space:nowrap">${esc(xLabel ? xLabel(points[i], i) : i)}</span>`;
+      }
+    }
+    const dots = stacked ? "" : series.map((s) => `<span class="xh xh-dot" data-k="${s.key}" style="position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;background:var(--panel);border:2.5px solid ${s.color};box-shadow:0 0 0 4px color-mix(in srgb, ${s.color} 22%, transparent)"></span>`).join("");
+
+    charts[id] = { n, points, series, coords, max, stacked, tip: opts.tip, W, H };
     return `
-      <svg viewBox="0 0 ${w} ${h}" class="wave-chart" preserveAspectRatio="none">
-        <defs>
-          <linearGradient id="gSky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#CBE5F6" stop-opacity="0.5"/>
-            <stop offset="65%" stop-color="#CBE5F6" stop-opacity="0.14"/>
-            <stop offset="100%" stop-color="#CBE5F6" stop-opacity="0.02"/>
-          </linearGradient>
-          <linearGradient id="gBut" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#FCE8A6" stop-opacity="0.46"/>
-            <stop offset="70%" stop-color="#FCE8A6" stop-opacity="0.1"/>
-            <stop offset="100%" stop-color="#FCE8A6" stop-opacity="0.0"/>
-          </linearGradient>
-          <linearGradient id="gSage" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
-            <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.01"/>
-          </linearGradient>
-        </defs>
-        <path fill="url(#gBut)" d="${areaOf(lineDns)}" />
-        <path fill="none" stroke="#FCE8A6" stroke-opacity="0.85" stroke-width="1.6" d="${lineDns}" />
-        <path fill="url(#gSky)" d="${areaOf(lineReq)}" />
-        <path fill="none" stroke="#CBE5F6" stroke-width="2" d="${lineReq}" />
-        <path fill="url(#gSage)" d="${areaOf(lineBlk)}" />
-        <line x1="${peak[0].toFixed(1)}" y1="${peak[1].toFixed(1)}" x2="${peak[0].toFixed(1)}" y2="${h}" stroke="#CBE5F6" stroke-opacity="0.28" stroke-dasharray="3 3" />
-        <circle cx="${peak[0].toFixed(1)}" cy="${peak[1].toFixed(1)}" r="8" fill="#CBE5F6" fill-opacity="0.2" />
-        <circle cx="${peak[0].toFixed(1)}" cy="${peak[1].toFixed(1)}" r="4.5" fill="#161619" stroke="#CBE5F6" stroke-width="2.5" />
-      </svg>
-    `;
+      <div class="chart" data-chart="${id}" style="${hstyle}">
+        <div class="axis-y" style="position:absolute;inset:0;font-size:11.5px;color:var(--faint);pointer-events:none">${yl}</div>
+        <div class="plot" style="position:absolute;left:${left}px;right:0;top:${top}px;bottom:${bottom}px">
+          <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs>${defs.join("")}</defs>${body}</svg>
+          ${dots}
+        </div>
+        <div style="position:absolute;inset:0;font-size:11.5px;color:var(--faint);pointer-events:none">${xl}</div>
+      </div>`;
+  }
+
+  // Après chaque rendu : mesure les zones de tracé ; si une taille a changé (premier
+  // affichage, fenêtre redimensionnée), redessine une fois au pixel près.
+  let remeasure = false;
+  function measureCharts() {
+    let changed = false;
+    document.querySelectorAll(".chart[data-chart] .plot").forEach((plot) => {
+      const id = plot.parentElement.dataset.chart;
+      const w = Math.round(plot.clientWidth), h = Math.round(plot.clientHeight);
+      if (!w || !h) return;
+      const old = plotSize[id];
+      if (!old || old[0] !== w || old[1] !== h) { plotSize[id] = [w, h]; changed = true; }
+    });
+    if (changed && !remeasure) {
+      remeasure = true;
+      requestAnimationFrame(() => { render(); remeasure = false; });
+    }
+  }
+
+  function hoverChart(el, idx, cx, cy) {
+    const id = el.dataset.chart;
+    const c = charts[id];
+    if (!c) return;
+    idx = clamp(idx, 0, c.n - 1);
+    el.classList.add("hovering");
+    const x = c.stacked ? ((idx + 0.5) / c.n) * c.W : (idx / (c.n - 1)) * c.W;
+    const xh = el.querySelector(`#xh-${id}`);
+    if (xh) { xh.setAttribute("x1", x); xh.setAttribute("x2", x); }
+    const xb = el.querySelector(`#xb-${id}`);
+    if (xb) xb.setAttribute("x", (idx / c.n) * c.W);
+    el.querySelectorAll(".xh-dot").forEach((d) => {
+      const pts = c.coords[d.dataset.k];
+      if (!pts) return;
+      d.style.left = `${(pts[idx][0] / c.W) * 100}%`;
+      d.style.top = `${(pts[idx][1] / c.H) * 100}%`;
+    });
+    const tip = $("tip");
+    if (c.tip) {
+      tip.innerHTML = c.tip(c.points[idx], idx, c.points);
+      tip.classList.remove("hidden");
+      const w = tip.offsetWidth;
+      const flip = cx + w + 30 > window.innerWidth;
+      tip.style.left = `${flip ? cx - w - 28 : cx}px`;
+      tip.style.top = `${clamp(cy, 70, window.innerHeight - 70)}px`;
+    }
+    state.hover = { id, idx, cx, cy };
+  }
+
+  function clearHover() {
+    state.hover = null;
+    $("tip").classList.add("hidden");
+    document.querySelectorAll(".chart.hovering").forEach((e) => e.classList.remove("hovering"));
+  }
+
+  function bindCharts() {
+    document.querySelectorAll(".chart[data-chart]").forEach((el) => {
+      const plot = el.querySelector(".plot");
+      if (!plot) return;
+      const at = (e) => {
+        const c = charts[el.dataset.chart];
+        if (!c) return;
+        const r = plot.getBoundingClientRect();
+        const f = clamp((e.clientX - r.left) / r.width, 0, 1);
+        const idx = c.stacked ? Math.floor(f * c.n) : Math.round(f * (c.n - 1));
+        hoverChart(el, idx, e.clientX, e.clientY);
+      };
+      plot.addEventListener("mousemove", at);
+      plot.addEventListener("mouseleave", clearHover);
+    });
+    if (state.hover) {
+      const el = document.querySelector(`.chart[data-chart="${state.hover.id}"]`);
+      if (el) hoverChart(el, state.hover.idx, state.hover.cx, state.hover.cy);
+      else clearHover();
+    }
+  }
+
+  function tipHtml(title, big, rows, delta) {
+    return `
+      <div class="tip-t">${esc(title)}</div>
+      ${big != null ? `<div class="tip-big">${esc(big)}</div>` : ""}
+      ${delta != null ? `<div class="tip-delta ${delta >= 0 ? "up" : "down"}">${delta >= 0 ? "+" : ""}${delta.toFixed(1).replace(".", ",")} % vs point précédent</div>` : ""}
+      ${rows.map(([c, l, v]) => `<div class="tip-row"><span><i style="background:${c}"></i>${esc(l)}</span><b>${esc(v)}</b></div>`).join("")}`;
+  }
+
+  // Mini-histogramme des dernières mesures : barres HTML alignées sur les pixels.
+  function miniBars(points, key, color, count = 16) {
+    const pts = (points || []).slice(-count);
+    if (pts.length < 2) return `<div class="mini"></div>`;
+    const max = Math.max(1, ...pts.map((p) => Number(p[key] || 0)));
+    return `<div class="mini" style="--c:${color}">${pts.map((p, i) => {
+      const v = Number(p[key] || 0);
+      const h = v > 0 ? Math.max(8, Math.round((v / max) * 100)) : 0;
+      return `<i class="${v > 0 ? "" : "z"}${i === pts.length - 1 ? " last" : ""}" style="height:${h}%"></i>`;
+    }).join("")}</div>`;
+  }
+
+  // Cartes d'indicateurs : icône et libellé, valeur, contexte, tendance récente.
+  function kpiCards(list, points) {
+    return `<div class="kpis">${list.map(([l, sub, v, tone, key]) => `
+      <section class="kpi" style="--tone:${tone}">
+        <div class="kpi-head">${ico(KPI_ICO[key] || "chart", "kpi-ico")}<span class="kpi-lbl">${esc(l)}</span></div>
+        <div class="kpi-body">
+          <div class="kpi-main"><div class="kpi-val num">${esc(v)}</div><div class="kpi-sub">${esc(sub)}</div></div>
+          ${miniBars(points, key, tone === "var(--text)" ? "var(--muted)" : tone)}
+        </div>
+      </section>`).join("")}</div>`;
+  }
+
+  function ring(value, color, center, unit) {
+    const r = 50, C = 2 * Math.PI * r, f = clamp(value / 100, 0, 1);
+    return `
+      <div class="ring">
+        <svg viewBox="0 0 120 120">
+          <circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--raised)" stroke-width="9"/>
+          ${f > 0 ? `<circle cx="60" cy="60" r="${r}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round"
+            stroke-dasharray="${(C * f).toFixed(2)} ${C.toFixed(2)}"/>` : ""}
+        </svg>
+        <div class="ring-center"><div class="ring-val">${esc(center)}</div><div class="ring-unit">${esc(unit)}</div></div>
+      </div>`;
+  }
+
+  function radar(axes, layers) {
+    const cx = 150, cy = 150, R = 104, n = axes.length;
+    const pt = (i, f) => {
+      const a = -Math.PI / 2 + (i / n) * Math.PI * 2;
+      return [cx + Math.cos(a) * R * f, cy + Math.sin(a) * R * f];
+    };
+    let g = "";
+    [0.25, 0.5, 0.75, 1].forEach((f) => {
+      g += `<polygon points="${axes.map((_, i) => pt(i, f).join(",")).join(" ")}" fill="none" stroke="var(--grid)" stroke-width="1"/>`;
+    });
+    axes.forEach((a, i) => {
+      const [x, y] = pt(i, 1);
+      g += `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="var(--grid)"/>`;
+      const [lx, ly] = pt(i, 1.2);
+      const anchor = Math.abs(lx - cx) < 8 ? "middle" : lx > cx ? "start" : "end";
+      g += `<text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="${anchor}">${esc(a)}</text>`;
+    });
+    layers.forEach(({ values, color }) => {
+      const p = values.map((v, i) => pt(i, Math.max(0.03, v)).map((c) => c.toFixed(1)).join(",")).join(" ");
+      g += `<polygon points="${p}" fill="${color}" fill-opacity="0.2" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/>`;
+      values.forEach((v, i) => {
+        if (v <= 0) return;
+        const [x, y] = pt(i, v);
+        g += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="${color}"/>`;
+      });
+    });
+    return `<div class="radar"><svg viewBox="0 0 300 300">${g}</svg></div>`;
+  }
+
+  function gauge(parts, value, label) {
+    // Demi-cercle segmenté (VST range) ; parts = [{v, color}]
+    const R = 82, cx = 100, cy = 100, total = sum(parts, (p) => p.v);
+    const arc = (a0, a1) => {
+      const p0 = [cx + R * Math.cos(a0), cy + R * Math.sin(a0)], p1 = [cx + R * Math.cos(a1), cy + R * Math.sin(a1)];
+      return `M${p0[0].toFixed(2)},${p0[1].toFixed(2)} A${R},${R} 0 0 1 ${p1[0].toFixed(2)},${p1[1].toFixed(2)}`;
+    };
+    let g = `<path d="${arc(Math.PI, 2 * Math.PI)}" stroke="var(--raised)" stroke-width="14" fill="none" stroke-linecap="butt"/>`;
+    if (total > 0) {
+      let a = Math.PI;
+      const gap = 0.025;
+      parts.forEach((p) => {
+        if (p.v <= 0) return;
+        const span = (p.v / total) * Math.PI;
+        g += `<path d="${arc(a + gap / 2, a + Math.max(gap, span) - gap / 2)}" stroke="${p.color}" stroke-width="14" fill="none"/>`;
+        a += span;
+      });
+    }
+    const na = Math.PI + clamp(value / 100, 0, 1) * Math.PI;
+    g += `<circle cx="${(cx + R * Math.cos(na)).toFixed(2)}" cy="${(cy + R * Math.sin(na)).toFixed(2)}" r="7.5" fill="var(--panel)" stroke="var(--text)" stroke-width="2.5"/>`;
+    return `<div class="gauge"><svg viewBox="0 0 200 110">${g}</svg>
+      <div class="gauge-center"><div class="gauge-val">${Math.round(value)}</div><div class="gauge-lbl">${esc(label)}</div></div></div>`;
+  }
+
+  /* ── Vue d'ensemble ─────────────────────────────────────── */
+  const listener = (prefix) => (state.status?.listeners || []).find(([k]) => k.toLowerCase().startsWith(prefix.toLowerCase()))?.[1];
+
+  function services() {
+    const st = state.status || {};
+    const proxy = listener("proxy"), dns = listener("dns"), api = listener("api");
+    const items = [
+      ["Proxy", "server", "#6366F1", proxy ? "ok" : "off", proxy || "désactivé", "settings"],
+      ["DNS", "dns", "#3B82F6", dns ? "ok" : "off", dns || "désactivé", "settings"],
+      ["Interception TLS", "shield", "#10B981", st.mitm ? "ok" : "off", st.mitm ? `déchiffrement actif${st.ca_days_left != null ? ` · CA ${st.ca_days_left} j` : ""}` : "tunnel seulement", "settings"],
+      ["Listes de blocage", "list", "#F59E0B", (st.filter_domains || 0) > 0 ? ((st.filter_errors || []).length ? "warn" : "ok") : "off", `${fmtNum(st.filter_domains || 0)} domaines`, "filter"],
+      ["Règles de détection", "rules", "#06B6D4", st.rules_error ? "danger" : st.rules_loaded ? "ok" : "off", st.rules_error ? "erreur de syntaxe" : `${st.rules_loaded || 0} actives`, "rules"],
+      ["API et métriques", "chart", "#A855F7", api ? "ok" : "off", api || "désactivée", "settings"],
+    ];
+    return `<div class="svc-row">${items.map(([name, icon, hue, dot, val, to]) => `
+      <button class="svc ${dot === "off" ? "off" : ""}" style="--hue:${hue}" data-jump="${to}" title="${esc(name)} : ${esc(val)}">
+        <span class="svc-ico">${ico(icon)}</span>
+        <span class="svc-txt"><span class="svc-name">${esc(name)}</span>
+          <span class="svc-val"><span class="dot ${dot}"></span><span class="mono" style="overflow:hidden;text-overflow:ellipsis">${esc(val)}</span></span></span>
+      </button>`).join("")}</div>`;
   }
 
   function renderOverview() {
     const s = state.snapshot;
-    const st = state.status;
-    if (!s) return `<div class="card muted">Chargement des métriques…</div>`;
+    if (!s) return `<div class="loading">Chargement des métriques…</div>`;
     const t = s.totals;
-    const allowed = Math.max(0, t.requests - t.blocked);
-    const domains = (s.top_domains || []).slice(0, 3);
-    const clients = (s.top_clients || []).slice(0, 6);
-    const maxClientReq = Math.max(1, ...clients.map((c) => c.requests || 0));
-    const alerts = (s.alerts || []).slice(-2).reverse();
-    const feed = (s.recent_http || []).slice(-2).reverse();
+    const series = (s.series || []).map((p) => ({ ...p, bytes: (p.bytes_up || 0) + (p.bytes_down || 0) }));
+    const recent = s.recent_http || [];
+    const sev = s.alerts_by_severity || [0, 0, 0, 0];
+    const hot = sev[2] + sev[3];
 
-    const findListener = (prefix) => (st?.listeners || []).find(([k]) => k.startsWith(prefix))?.[1];
-    const svcBars = [
-      ["Proxy", Boolean(findListener("Proxy")), "sky", 96, "settings"],
-      ["DNS", Boolean(findListener("DNS")), "sage", 122, "settings"],
-      ["TLS", Boolean(st?.mitm), "butter", st?.mitm ? 148 : 88, "settings"],
-      ["Listes", (st?.filter_domains || 0) > 0, "sage", 136, "filter"],
-      ["Règles", !st?.rules_error, "butter", 104, "rules"],
-      ["API", Boolean(findListener("API")), "sky", findListener("API") ? 116 : 74, "settings"],
+    const kpis = [
+      ["Requêtes web", `${fmtNum(t.blocked)} bloquées · ${fmtNum(t.active_connections)} actives`, fmtCompact(t.requests), "var(--s1)", "requests"],
+      ["Requêtes DNS", `${fmtPct(pct(t.dns_cached, t.dns_queries))} servies du cache`, fmtCompact(t.dns_queries), "var(--s2)", "dns"],
+      ["Débit réel", `↑ ${fmtBytes(state.rateUp)}/s · total ${fmtBytes(t.bytes_up + t.bytes_down)}`, `${fmtBytes(state.rateDown)}/s`, "var(--text)", "bytes"],
+      ["Alertes", hot ? `${fmtNum(hot)} ${hot > 1 ? "hautes ou critiques" : "haute ou critique"}` : "aucune alerte grave", fmtNum(t.alerts), t.alerts ? "var(--block)" : "var(--text)", "alerts"],
     ];
 
+    // Radar : nombre d'alertes et de clients distincts par type
+    const byKind = Object.fromEntries((s.alerts_by_kind || []).map(([k, v]) => [k, v]));
+    const kindMax = Math.max(1, ...KINDS.map(([k]) => byKind[k] || 0));
+    const clientsByKind = {};
+    (s.alerts || []).forEach((a) => { (clientsByKind[a.kind] ||= new Set()).add(a.client); });
+    const clientMax = Math.max(1, ...KINDS.map(([k]) => clientsByKind[k]?.size || 0));
+
+    // Anneaux
+    const blockRate = pct(t.blocked, t.requests);
+    const cacheRate = pct(t.dns_cached, t.dns_queries);
+    const inspected = recent.filter((r) => r.scheme === "https").length;
+    const inspRate = pct(inspected, recent.length);
+
+    // Gravité
+    const risk = t.alerts ? ((sev[0] * 1 + sev[1] * 3 + sev[2] * 6 + sev[3] * 10) / (Math.max(1, sum(sev, (x) => x)) * 10)) * 100 : 0;
+    const sevMax = Math.max(1, ...sev);
+
+    // Clients
+    const clients = (s.top_clients || []).slice(0, 6);
+    const cMax = Math.max(1, ...clients.map((c) => (c.requests || 0) + (c.dns || 0)));
+
+    // Domaines
+    const domains = (s.top_domains || []).slice(0, 7);
+    const dTotal = Math.max(1, sum(s.top_domains || [], (d) => d.requests));
+
+    const live = state.liveRange;
+    const chartH = 268;
+
     return `
-      <div class="bento-grid">
-        <!-- Card 1: Trafic temps réel -->
-        <div class="bento-card">
-          <div class="bento-head">
-            <div class="bento-title-wrap"><h3 class="bento-title">Trafic temps réel</h3></div>
-            <div class="bento-head-right">
-              <span class="pill-tag">${s.series.length} s</span>
-              <button class="circle-btn light sm" data-jump="traffic" title="Trafic web">
-                <span class="ico ico-sm" data-ico="traffic"></span>
-              </button>
-            </div>
-          </div>
-          <div class="mini-stats-3">
+      ${services()}
+
+      ${kpiCards(kpis, series)}
+
+      <div class="grid">
+        <section class="panel c8">
+          <div class="panel-head">
             <div>
-              <div class="mini-stat-lbl"><span class="dot-sky"></span>Autorisées</div>
-              <div class="mini-stat-val">${fmtCompact(allowed)}</div>
+              <h3 class="panel-title">Trafic : <span class="k1">Requêtes web</span> <span class="vs">VS</span> <span class="k2">DNS</span></h3>
+              <div class="panel-sub">Une mesure par seconde · survolez la courbe pour le détail</div>
             </div>
-            <div>
-              <div class="mini-stat-lbl"><span class="dot-butter"></span>Bloquées</div>
-              <div class="mini-stat-val">${fmtCompact(t.blocked)}</div>
-            </div>
-            <div>
-              <div class="mini-stat-lbl"><span class="dot-muted"></span>Actives</div>
-              <div class="mini-stat-val">${fmtCompact(t.active_connections)}</div>
-            </div>
-          </div>
-          <div class="wave-wrap">${renderDualWaveChart(s.series)}</div>
-          <button class="bento-corner-btn" data-jump="traffic" title="Voir tout le trafic">↗</button>
-        </div>
-
-        <!-- Card 2: Domaines (Sage pastel + stepped white pillars) -->
-        <div class="bento-card sage">
-          <div class="bento-head">
-            <div class="bento-title-wrap">
-              <h3 class="bento-title">Domaines</h3>
-              <span class="count-pill">${(s.top_domains || []).length}</span>
-            </div>
-            <div class="bento-head-right">
-              <span class="pill-tag">Top 3</span>
-              <button class="circle-btn dark sm" data-jump="filter" title="Gérer le filtrage">+</button>
-            </div>
-          </div>
-          <div class="pillars-row">
-            ${[0, 1, 2].map((i) => {
-              const d = domains[i];
-              return `
-                <div class="pillar-col">
-                  <div class="pillar-meta">
-                    <div class="pillar-domain">${d ? esc(d.domain) : "—"}</div>
-                    <div class="pillar-val">${d ? fmtCompact(d.requests) : "0"} <span class="pillar-arrow">↗</span></div>
-                  </div>
-                  <div class="pillar-block h${i + 1}"></div>
-                </div>
-              `;
-            }).join("")}
-          </div>
-          <button class="bento-corner-btn" data-jump="filter" title="Filtrage">↗</button>
-        </div>
-
-        <!-- Card 3: Clients & Bande passante -->
-        <div class="bento-card">
-          <div class="bento-head">
-            <div class="bento-title-wrap"><h3 class="bento-title">Clients</h3></div>
-            <div style="text-align:right;">
-              <div style="font-size:15.5px;font-weight:600;font-variant-numeric:tabular-nums;">${fmtBytes(t.bytes_down + t.bytes_up)}</div>
-              <div style="font-size:11px;color:var(--ok);">↑ ${fmtBytes(state.rateUp)}/s · ↓ ${fmtBytes(state.rateDown)}/s</div>
-            </div>
-          </div>
-          <div class="avatar-strip">
-            <div class="avatars">
-              ${clients.map((c, idx) => `<span class="avatar-circle c${(idx % 4) + 1}" title="${esc(c.client)}">${esc(String(c.client).split(".").pop() || "?")}</span>`).join("") || `<span class="muted small">Aucun client actif</span>`}
-            </div>
-            <button class="pill-tag" data-jump="traffic">Voir</button>
-          </div>
-          <div class="bw-bars">
-            ${clients.slice(0, 2).map((c, idx) => {
-              const pct = Math.max(22, Math.round(((c.requests || 0) / maxClientReq) * 100));
-              return `
-                <div>
-                  <div class="bw-item-top">
-                    <span class="bw-name mono">${esc(c.client)}</span>
-                    <span class="bw-val">${fmtCompact(c.requests)} <span class="muted small">req</span></span>
-                  </div>
-                  <div class="bw-track"><div class="bw-fill ${idx === 0 ? "sky" : "sage"}" style="width:${pct}%;"></div></div>
-                </div>
-              `;
-            }).join("") || `<div class="muted small">En attente de clients…</div>`}
-          </div>
-          <button class="bento-corner-btn" data-jump="traffic" title="Clients">↗</button>
-        </div>
-
-        <!-- Card 4: Alertes (Butter pastel with subtle dot pattern) -->
-        <div class="bento-card butter">
-          <div class="bento-head">
-            <div class="bento-title-wrap"><h3 class="bento-title">Alertes</h3></div>
-            <div class="bento-head-right">
-              <span class="pill-tag solid">${fmtNum(t.alerts)} total</span>
-              <button class="circle-btn light sm" data-jump="alerts" title="Voir les alertes">↗</button>
-            </div>
-          </div>
-          <div class="alert-avatar-row">
-            ${(s.alerts || []).slice(-4).reverse().map((a) => `<span class="alert-dot-avatar" title="${esc(a.kind)}">${esc((a.severity || "!").slice(0, 1).toUpperCase())}</span>`).join("")}
-            <span class="alert-dot-avatar plus">+</span>
-          </div>
-          <div class="alert-list">
-            ${alerts.map((a) => `
-              <div class="alert-row">
-                <span class="alert-icon">${esc((a.severity || "!").slice(0, 1).toUpperCase())}</span>
-                <div style="min-width:0;">
-                  <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.rule_name || a.kind)}</div>
-                  <div class="bento-sub small mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.target)}</div>
-                </div>
-                <div style="text-align:right;">
-                  <div class="bento-sub" style="font-size:10.5px;">Client</div>
-                  <div class="mono small" style="font-weight:600;">${esc(a.client)}</div>
-                </div>
-                <div style="text-align:right;">
-                  <div class="bento-sub" style="font-size:10.5px;">Score</div>
-                  <div class="mono small" style="font-weight:600;">${Math.round((a.score || 0) * 100)}</div>
-                </div>
+            <div class="panel-tools">
+              <div class="legend"><span><i style="background:var(--s1)"></i>Web</span><span><i style="background:var(--s2)"></i>DNS</span><span style="color:var(--block)"><i class="dash"></i>Bloquées</span></div>
+              <div class="seg inline" id="range-seg">
+                <button data-live="60" class="${live === 60 ? "active" : ""}">1 min</button>
+                <button data-live="300" class="${live === 300 ? "active" : ""}">5 min</button>
               </div>
-            `).join("") || `<div class="bento-sub small" style="padding:26px 0;text-align:center;">Aucune alerte détectée</div>`}
+            </div>
           </div>
-        </div>
+          ${timeChart({
+            id: "live",
+            fill: true,
+            points: series,
+            height: chartH,
+            series: [
+              { key: "dns", label: "DNS", color: "var(--s2)", fillOpacity: 0.22 },
+              { key: "requests", label: "Web", color: "var(--s1)", fillOpacity: 0.34, width: 2 },
+              { key: "blocked", label: "Bloquées", color: "var(--s3)", fill: false, dash: true, width: 1.4 },
+            ],
+            xLabel: (p) => hhmmss(p.t),
+            tip: (p, i, all) => {
+              const prev = all[i - 1];
+              const delta = prev && prev.requests ? ((p.requests - prev.requests) / prev.requests) * 100 : null;
+              return tipHtml(hhmmss(p.t), `${fmtNum(p.requests)} req/s`, [
+                ["var(--s2)", "DNS", `${fmtNum(p.dns)} /s`],
+                ["var(--s3)", "Bloquées", fmtNum(p.blocked)],
+                ["var(--muted)", "Débit", `${fmtBytes(p.bytes)}/s`],
+                ["var(--warn)", "Alertes", fmtNum(p.alerts)],
+              ], delta);
+            },
+          })}
+        </section>
 
-        <!-- Card 5: Services (6 vertical pastel bars flush bottom + tilted tooltip) -->
-        <div class="bento-card flush-bottom">
-          <div class="bento-head">
-            <div class="bento-title-wrap"><h3 class="bento-title">Services moteur</h3></div>
-            <span class="pill-tag">${st?.mitm ? "MITM actif" : "Tunnel"}</span>
+        <section class="panel c4">
+          <div class="panel-head">
+            <div><h3 class="panel-title">Profil de détection</h3><div class="panel-sub">Alertes et clients concernés par type</div></div>
+            <div class="legend"><span><i style="background:var(--s1)"></i>Alertes</span><span><i style="background:var(--s2)"></i>Clients</span></div>
           </div>
-          <div class="svc-bars-wrap">
-            <div class="svc-float-badge">
-              <div class="svc-float-title"><span class="live-dot inline ok"></span> Ferrox Engine</div>
-              <div class="svc-float-sub">${fmtCompact(st?.filter_domains || 0)} domaines · ${st?.rules_loaded ?? 0} règles</div>
-            </div>
-            ${svcBars.map(([lbl, on, colorCls, hPx, to]) => `
-              <div class="svc-bar-col ${on ? "" : "is-off"}" data-jump="${to}" title="${esc(lbl)} : ${on ? "actif" : "inactif"}">
-                <div class="svc-bar ${on ? colorCls : "off"}" style="height:${hPx}px;"></div>
-                <span class="svc-bar-lbl">${esc(lbl)}</span>
-              </div>
-            `).join("")}
-          </div>
-        </div>
-
-        <!-- Card 6: Flux en direct (Messages style) -->
-        <div class="bento-card">
-          <div class="bento-head">
-            <div>
-              <h3 class="bento-title">Flux en direct</h3>
-              <div class="muted small">${fmtNum(t.requests)} req · ${fmtNum(t.active_connections)} actives</div>
-            </div>
-            <div class="bento-head-right">
-              <button class="circle-btn sm" data-jump="traffic" title="Rechercher"><span class="ico ico-sm" data-ico="search"></span></button>
-              <button class="circle-btn sm" data-jump="rules" title="Règles"><span class="ico ico-sm" data-ico="rules"></span></button>
-            </div>
-          </div>
-          <div class="live-strip">
-            <div class="live-strip-left">
-              <span class="live-dot inline ${state.paused ? "warn" : "ok"}"></span>
-              <b>${state.paused ? "PAUSE" : "LIVE"}</b>
-              <span class="muted mono">${fmtUptime(s.uptime_s)}</span>
-            </div>
-            <div class="live-strip-right">
-              <div class="avatars">
-                ${clients.slice(0, 3).map((c, idx) => `<span class="avatar-circle sm c${(idx % 4) + 1}">${esc(String(c.client).split(".").pop() || "?")}</span>`).join("")}
-              </div>
-              <span class="alert-count-circle" title="Alertes">${t.alerts > 99 ? "99+" : t.alerts}</span>
-            </div>
-          </div>
-          <div class="feed-list">
-            ${feed.map((r) => `
-              <div class="feed-row">
-                <span class="feed-icon">${esc(r.method.slice(0, 3))}</span>
-                <div style="min-width:0;">
-                  <div class="mono" style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.host)}</div>
-                  <div class="muted small mono">${esc(r.client)} · ${r.status || "—"}</div>
-                </div>
-                ${actionBadge(r.action)}
-              </div>
-            `).join("") || `<div class="muted small" style="padding:18px 0;text-align:center;">En attente de requêtes…</div>`}
-          </div>
-        </div>
+          ${radar(KINDS.map(([, l]) => l), [
+            { values: KINDS.map(([k]) => (clientsByKind[k]?.size || 0) / clientMax), color: "var(--s2)" },
+            { values: KINDS.map(([k]) => (byKind[k] || 0) / kindMax), color: "var(--s1)" },
+          ])}
+          <div class="score-grid">${KINDS.map(([k, l]) => `
+            <div class="score"><span class="score-n ${byKind[k] ? "on" : ""}">${fmtCompact(byKind[k] || 0)}</span><span class="score-l">${esc(l)}</span></div>`).join("")}</div>
+        </section>
       </div>
-    `;
+
+      <div class="grid">
+        <section class="panel c5">
+          <div class="panel-head"><div><h3 class="panel-title">Taux clés</h3><div class="panel-sub">Depuis le démarrage du moteur</div></div></div>
+          <div class="rings">
+            <div class="ring-cell">${ring(blockRate, "var(--block)", fmtPct(blockRate), "bloquées")}<div class="ring-lbl"><b>${fmtNum(t.blocked)}</b> / ${fmtNum(t.requests)} req.</div></div>
+            <div class="ring-cell">${ring(cacheRate, "var(--s2)", fmtPct(cacheRate), "cache DNS")}<div class="ring-lbl"><b>${fmtNum(t.dns_cached)}</b> / ${fmtNum(t.dns_queries)} req.</div></div>
+            <div class="ring-cell">${ring(inspRate, "var(--inspect)", fmtPct(inspRate), "HTTPS inspecté")}<div class="ring-lbl"><b>${fmtNum(inspected)}</b> / ${fmtNum(recent.length)} récentes</div></div>
+          </div>
+        </section>
+
+        <section class="panel c3">
+          <div class="panel-head"><div><h3 class="panel-title">Gravité</h3><div class="panel-sub">Indice de risque des alertes</div></div>
+            <button class="icon-btn sm" data-jump="alerts" title="Alertes">${ico("arrow")}</button></div>
+          ${gauge(SEV.map(([, , c], i) => ({ v: sev[i], color: c })), risk, "indice / 100")}
+          <div class="sev-list" style="margin-top:6px">${SEV.map(([, l, c], i) => `
+            <div class="sev" style="--c:${c}"><span class="sev-n">${l}</span>
+              <span class="sev-track"><span class="sev-fill" style="width:${(sev[i] / sevMax) * 100}%"></span><span class="sev-mark" style="left:${(sev[i] / sevMax) * 100}%"></span></span>
+              <span class="sev-v">${fmtCompact(sev[i])}</span></div>`).join("")}</div>
+        </section>
+
+        <section class="panel c4">
+          <div class="panel-head"><div><h3 class="panel-title">Clients</h3><div class="panel-sub">Requêtes web, DNS et blocages</div></div>
+            <div class="legend"><span><i style="background:var(--s1)"></i>Web</span><span><i style="background:var(--s2)"></i>DNS</span></div></div>
+          <div class="bars">${clients.map((c) => {
+            const w = (v) => ((v || 0) / cMax) * 100;
+            return `<div class="bar-row">
+              <span class="bar-name mono">${esc(c.client)}${c.alerts ? ` <span class="badge danger" style="margin-left:4px">${c.alerts}</span>` : ""}</span>
+              <span class="bar-val">${fmtCompact((c.requests || 0) + (c.dns || 0))}</span>
+              <span class="bar-track"><span class="a" style="width:${w(c.requests)}%"></span><span class="b" style="width:${w(c.dns)}%"></span></span>
+            </div>`;
+          }).join("") || `<div class="loading small">Aucun client pour l'instant</div>`}</div>
+        </section>
+      </div>
+
+      <div class="grid">
+        <section class="panel flush c7">
+          <div class="panel-head"><div><h3 class="panel-title">Domaines les plus demandés</h3><div class="panel-sub">${fmtNum((s.top_domains || []).length)} domaines suivis</div></div>
+            <button class="btn btn-sm btn-ghost" data-jump="traffic">Tout le trafic ${ico("arrow", "ico-sm")}</button></div>
+          <table class="mini-table">
+            <thead><tr><th>Domaine</th><th class="r">Requêtes</th><th class="r">Bloquées</th><th class="r">Volume</th><th class="r">Clients</th><th style="width:26%">Part</th></tr></thead>
+            <tbody>${domains.map((d, i) => `
+              <tr>
+                <td class="mono cell-host ${i === 0 ? "first" : ""}" title="${esc(d.domain)}">${esc(d.domain)}</td>
+                <td class="r num">${fmtNum(d.requests)}</td>
+                <td class="r num" style="color:${d.blocked ? "var(--block)" : "var(--faint)"}">${fmtNum(d.blocked)}</td>
+                <td class="r num">${fmtBytes(d.bytes)}</td>
+                <td class="r num">${d.clients}</td>
+                <td><div class="inbar"><span class="inbar-track"><span class="inbar-fill ${d.blocked >= d.requests && d.requests ? "block" : ""}" style="width:${pct(d.requests, dTotal)}%"></span></span><span class="inbar-v">${fmtPct(pct(d.requests, dTotal))}</span></div></td>
+              </tr>`).join("") || `<tr><td colspan="6" class="empty">En attente de trafic…</td></tr>`}</tbody>
+          </table>
+        </section>
+
+        <section class="panel c5">
+          <div class="panel-head"><div><h3 class="panel-title">Débit par seconde</h3><div class="panel-sub">Octets reçus et envoyés</div></div>
+            <div class="legend"><span><i style="background:var(--s1)"></i>Reçus</span><span><i style="background:var(--s2)"></i>Envoyés</span></div></div>
+          ${timeChart({
+            id: "bw",
+            type: "bars",
+            points: series.slice(-60),
+            height: 230,
+            series: [
+              { key: "bytes_down", label: "Reçus", color: "var(--s1)" },
+              { key: "bytes_up", label: "Envoyés", color: "var(--s2)" },
+            ],
+            yFmt: (v) => fmtBytes(v).replace(" ", ""),
+            xLabel: (p) => hhmmss(p.t),
+            tip: (p) => tipHtml(hhmmss(p.t), `${fmtBytes(p.bytes)}/s`, [
+              ["var(--s1)", "Reçus", fmtBytes(p.bytes_down)],
+              ["var(--s2)", "Envoyés", fmtBytes(p.bytes_up)],
+            ]),
+          })}
+        </section>
+      </div>
+
+      <section class="panel flush">
+        <div class="panel-head"><div><h3 class="panel-title">Flux en direct</h3><div class="panel-sub">Dernières requêtes vues par le proxy</div></div>
+          <span class="badge ${state.paused ? "warn" : "ok"}">${state.paused ? "En pause" : "En direct"}</span></div>
+        <div class="feed">${recent.slice(-8).reverse().map((r) => `
+          <div class="feed-row">
+            <span class="mono faint">${fmtTime(r.ts)}</span>
+            <span class="method">${esc(r.method)}</span>
+            <span class="host mono">${esc(r.host)}<span class="faint">${esc(r.path || "")}</span></span>
+            <span class="mono muted">${esc(r.client)}</span>
+            ${actionBadge(r.action)}
+          </div>`).join("") || `<div class="loading small">En attente de requêtes…</div>`}</div>
+      </section>`;
   }
+
+  /* ── Pages de liste ─────────────────────────────────────── */
+  /* Ligne de 4 indicateurs (icône nue, libellé, valeur), graphique juste en dessous. */
+  function statStrip(cells, chartTitle, chart) {
+    return `
+      <section class="panel flush stat-strip">
+        <div class="stat-top">
+          <div class="stat-cells">${cells.map(([l, v, tone, icon]) => `
+            <div class="stat-cell" style="${tone ? `--tone:${tone}` : ""}">
+              ${icon ? `<span class="stat-ico">${ico(icon)}</span>` : ""}
+              <div class="stat-txt"><div class="stat-l">${esc(l)}</div><div class="stat-v num">${esc(v)}</div></div>
+            </div>`).join("")}</div>
+          <div class="stat-chart-head">${chartTitle}</div>
+        </div>
+        <div class="stat-chart">${chart}</div>
+      </section>`;
+  }
+
+  function listToolbar(prefix, q, placeholder, selectHtml, count) {
+    return `
+      <div class="panel-head" style="padding:12px 14px">
+        <div class="toolbar" style="flex:1">
+          <label class="input-ico">${ico("search", "ico-sm")}<input class="input" id="${prefix}-q" placeholder="${esc(placeholder)}" value="${esc(q)}"></label>
+          ${selectHtml}
+          <span class="spacer"></span>
+          <span class="muted small">${count}</span>
+          <button class="btn btn-sm" id="exp-${prefix}-csv">${ico("export")}CSV</button>
+          <button class="btn btn-sm" id="exp-${prefix}-json">${ico("export")}JSON</button>
+        </div>
+      </div>`;
+  }
+
+  const actionSelect = (id, v) => `
+    <select class="input" id="${id}" style="width:170px">
+      <option value="all" ${v === "all" ? "selected" : ""}>Toutes les actions</option>
+      <option value="allow" ${v === "allow" ? "selected" : ""}>Autorisées</option>
+      <option value="block" ${v === "block" ? "selected" : ""}>Bloquées</option>
+    </select>`;
 
   function renderTraffic() {
     const s = state.snapshot;
-    if (!s) return `<div class="card muted">Chargement…</div>`;
-    const q = state.trafficFilter.q.toLowerCase();
-    const act = state.trafficFilter.action;
-    const rows = (s.recent_http || []).filter((r) => {
-      if (act !== "all" && r.action !== act) return false;
-      if (q && !`${r.client} ${r.host} ${r.path || ""} ${r.user_agent || ""}`.toLowerCase().includes(q)) return false;
-      return true;
-    }).slice().reverse();
+    if (!s) return `<div class="loading">Chargement…</div>`;
+    const t = s.totals;
+    const all = s.recent_http || [];
+    const q = state.trafficFilter.q.toLowerCase(), act = state.trafficFilter.action;
+    const rows = all.filter((r) => (act === "all" || r.action === act) && (!q || `${r.client} ${r.host} ${r.path || ""} ${r.user_agent || ""}`.toLowerCase().includes(q))).slice().reverse();
+    const https = all.filter((r) => r.scheme === "https").length;
+    const series = (s.series || []).map((p) => ({ ...p, allowed: Math.max(0, p.requests - p.blocked) }));
 
     return `
-      <div class="toolbar">
-        <input class="input" id="tr-q" placeholder="Filtrer domaine, client, chemin…" value="${esc(state.trafficFilter.q)}">
-        <select class="input" id="tr-act">
-          <option value="all" ${act === "all" ? "selected" : ""}>Toutes actions</option>
-          <option value="allow" ${act === "allow" ? "selected" : ""}>Autorisées</option>
-          <option value="block" ${act === "block" ? "selected" : ""}>Bloquées</option>
-        </select>
-        <button class="btn btn-sm" id="exp-tr-csv">Export CSV</button>
-        <button class="btn btn-sm" id="exp-tr-json">Export JSON</button>
-        <span class="muted small" style="margin-left:auto;">${rows.length} entrées</span>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Heure</th><th>Client</th><th>Proto</th><th>Méthode</th><th>Hôte / Chemin</th><th>Statut</th><th>Volume</th><th>Action</th></tr></thead>
-          <tbody>
-            ${rows.slice(0, 200).map((r) => `
-              <tr>
-                <td class="mono muted">${fmtTime(r.ts)}</td>
-                <td class="mono">${esc(r.client)}</td>
-                <td>${schemeBadge(r.scheme)}</td>
-                <td class="mono">${esc(r.method)}</td>
-                <td class="mono">${esc(r.host)}${r.path ? `<span class="muted">${esc(r.path)}</span>` : ""}</td>
-                <td class="mono">${r.status || "—"}</td>
-                <td class="mono">${fmtBytes((r.bytes_up || 0) + (r.bytes_down || 0))}</td>
-                <td>${actionBadge(r.action)}${r.reason ? ` <span class="muted small">${esc(r.reason)}</span>` : ""}</td>
-              </tr>
-            `).join("") || `<tr><td colspan="8" class="muted">Aucune requête</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-    `;
+      ${statStrip([
+        ["Requêtes", fmtCompact(t.requests), "var(--s1)", "traffic"],
+        ["Bloquées", fmtCompact(t.blocked), t.blocked ? "var(--block)" : "", "shield"],
+        ["HTTPS inspecté", fmtPct(pct(https, all.length)), "var(--inspect)", "lock"],
+        ["Volume relayé", fmtBytes(t.bytes_up + t.bytes_down), "", "download"],
+      ], `<h3 class="panel-title">Requêtes par seconde</h3><div class="legend"><span><i style="background:var(--s1)"></i>Autorisées</span><span><i style="background:var(--block)"></i>Bloquées</span></div>`,
+        timeChart({
+          id: "tr-histo", type: "bars", height: 150, points: series,
+          series: [{ key: "allowed", color: "var(--s1)" }, { key: "blocked", color: "var(--block)" }],
+          xLabel: (p) => hhmmss(p.t),
+          tip: (p) => tipHtml(hhmmss(p.t), `${fmtNum(p.requests)} req/s`, [["var(--s1)", "Autorisées", fmtNum(p.allowed)], ["var(--block)", "Bloquées", fmtNum(p.blocked)]]),
+        }))}
+      <section class="panel flush">
+        ${listToolbar("tr", state.trafficFilter.q, "Filtrer domaine, client, chemin, user-agent…", actionSelect("tr-act", act), `${fmtNum(rows.length)} entrées`)}
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>Heure</th><th>Client</th><th>Proto</th><th>Méthode</th><th>Hôte et chemin</th><th>Statut</th><th>Durée</th><th>Volume</th><th>Action</th></tr></thead>
+          <tbody>${rows.slice(0, 250).map((r) => `
+            <tr>
+              <td class="mono faint nowrap">${fmtTime(r.ts)}</td>
+              <td class="mono nowrap">${esc(r.client)}</td>
+              <td>${schemeBadge(r.scheme)}</td>
+              <td class="method">${esc(r.method)}</td>
+              <td class="mono wrap">${esc(r.host)}${r.path ? `<span class="faint">${esc(r.path)}</span>` : ""}</td>
+              <td class="mono" style="color:${r.status >= 400 ? "var(--block)" : r.status >= 300 ? "var(--warn)" : "var(--muted)"}">${r.status || "—"}</td>
+              <td class="mono muted nowrap">${r.duration_ms != null ? `${fmtNum(r.duration_ms)} ms` : "—"}</td>
+              <td class="mono nowrap">${fmtBytes((r.bytes_up || 0) + (r.bytes_down || 0))}</td>
+              <td class="nowrap">${actionBadge(r.action)}${r.reason ? ` <span class="faint small">${esc(r.reason)}</span>` : ""}</td>
+            </tr>`).join("") || `<tr><td colspan="9" class="empty">Aucune requête</td></tr>`}</tbody>
+        </table></div>
+      </section>`;
   }
 
   function renderDns() {
     const s = state.snapshot;
-    if (!s) return `<div class="card muted">Chargement…</div>`;
-    const q = state.dnsFilter.q.toLowerCase();
-    const act = state.dnsFilter.action;
-    const rows = (s.recent_dns || []).filter((r) => {
-      if (act !== "all" && r.action !== act) return false;
-      if (q && !`${r.client} ${r.qname} ${r.qtype}`.toLowerCase().includes(q)) return false;
-      return true;
-    }).slice().reverse();
+    if (!s) return `<div class="loading">Chargement…</div>`;
+    const t = s.totals;
+    const all = s.recent_dns || [];
+    const q = state.dnsFilter.q.toLowerCase(), act = state.dnsFilter.action;
+    const rows = all.filter((r) => (act === "all" || r.action === act) && (!q || `${r.client} ${r.qname} ${r.qtype}`.toLowerCase().includes(q))).slice().reverse();
+    const lat = all.filter((r) => !r.cached);
+    const avgLat = lat.length ? sum(lat, (r) => r.latency_ms) / lat.length : 0;
 
     return `
-      <div class="toolbar">
-        <input class="input" id="dns-q" placeholder="Filtrer domaine, client, type…" value="${esc(state.dnsFilter.q)}">
-        <select class="input" id="dns-act">
-          <option value="all" ${act === "all" ? "selected" : ""}>Toutes actions</option>
-          <option value="allow" ${act === "allow" ? "selected" : ""}>Autorisées</option>
-          <option value="block" ${act === "block" ? "selected" : ""}>Bloquées</option>
-        </select>
-        <button class="btn btn-sm" id="exp-dns-csv">Export CSV</button>
-        <button class="btn btn-sm" id="exp-dns-json">Export JSON</button>
-        <span class="muted small" style="margin-left:auto;">${rows.length} requêtes</span>
-      </div>
-      <div class="table-wrap">
-        <table>
+      ${statStrip([
+        ["Requêtes DNS", fmtCompact(t.dns_queries), "var(--s2)", "dns"],
+        ["Bloquées", fmtCompact(t.dns_blocked), t.dns_blocked ? "var(--block)" : "", "shield"],
+        ["Servies du cache", fmtPct(pct(t.dns_cached, t.dns_queries)), "", "refresh"],
+        ["Latence amont moy.", `${Math.round(avgLat)} ms`, "", "clock"],
+      ], `<h3 class="panel-title">Requêtes DNS par seconde</h3>`,
+        timeChart({
+          id: "dns-histo", type: "bars", height: 150, points: s.series || [],
+          series: [{ key: "dns", color: "var(--s2)" }],
+          xLabel: (p) => hhmmss(p.t),
+          tip: (p) => tipHtml(hhmmss(p.t), `${fmtNum(p.dns)} req/s`, []),
+        }))}
+      <section class="panel flush">
+        ${listToolbar("dns", state.dnsFilter.q, "Filtrer domaine, client, type…", actionSelect("dns-act", act), `${fmtNum(rows.length)} requêtes`)}
+        <div class="table-wrap"><table class="data">
           <thead><tr><th>Heure</th><th>Client</th><th>Domaine</th><th>Type</th><th>Réponse</th><th>Latence</th><th>Action</th></tr></thead>
-          <tbody>
-            ${rows.slice(0, 200).map((r) => `
-              <tr>
-                <td class="mono muted">${fmtTime(r.ts)}</td>
-                <td class="mono">${esc(r.client)}</td>
-                <td class="mono">${esc(r.qname)}</td>
-                <td class="mono">${esc(r.qtype)}</td>
-                <td class="mono">${esc(r.rcode)} ${r.cached ? `<span class="badge muted">cache</span>` : ""}</td>
-                <td class="mono">${r.latency_ms} ms</td>
-                <td>${actionBadge(r.action)}${r.reason ? ` <span class="muted small">${esc(r.reason)}</span>` : ""}</td>
-              </tr>
-            `).join("") || `<tr><td colspan="7" class="muted">Aucune requête DNS</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-    `;
+          <tbody>${rows.slice(0, 250).map((r) => `
+            <tr>
+              <td class="mono faint nowrap">${fmtTime(r.ts)}</td>
+              <td class="mono nowrap">${esc(r.client)}</td>
+              <td class="mono wrap">${esc(r.qname)}</td>
+              <td><span class="badge muted plain">${esc(r.qtype)}</span></td>
+              <td class="mono nowrap" style="color:${r.rcode === "NOERROR" ? "var(--muted)" : "var(--warn)"}">${esc(r.rcode)} ${r.cached ? `<span class="badge brand plain">cache</span>` : ""}</td>
+              <td class="mono muted nowrap">${r.latency_ms} ms</td>
+              <td class="nowrap">${actionBadge(r.action)}${r.reason ? ` <span class="faint small">${esc(r.reason)}</span>` : ""}</td>
+            </tr>`).join("") || `<tr><td colspan="7" class="empty">Aucune requête DNS</td></tr>`}</tbody>
+        </table></div>
+      </section>`;
   }
 
   function renderAlerts() {
     const s = state.snapshot;
-    if (!s) return `<div class="card muted">Chargement…</div>`;
-    const q = state.alertsFilter.q.toLowerCase();
-    const sev = state.alertsFilter.severity;
-    const rows = (s.alerts || []).filter((a) => {
-      if (sev !== "all" && a.severity !== sev) return false;
-      if (q && !`${a.client} ${a.target} ${a.detail} ${a.kind}`.toLowerCase().includes(q)) return false;
-      return true;
-    }).slice().reverse();
+    if (!s) return `<div class="loading">Chargement…</div>`;
+    const q = state.alertsFilter.q.toLowerCase(), sevF = state.alertsFilter.severity;
+    const rows = (s.alerts || []).filter((a) => (sevF === "all" || a.severity === sevF) && (!q || `${a.client} ${a.target} ${a.detail} ${a.kind} ${a.rule_name || ""}`.toLowerCase().includes(q))).slice().reverse();
+    const sev = s.alerts_by_severity || [0, 0, 0, 0];
+    const byKind = (s.alerts_by_kind || []).slice().sort((a, b) => b[1] - a[1]);
+    const kMax = Math.max(1, ...byKind.map(([, v]) => v));
 
     return `
-      <div class="toolbar">
-        <input class="input" id="al-q" placeholder="Filtrer cible, client, détail…" value="${esc(state.alertsFilter.q)}">
-        <select class="input" id="al-sev">
-          <option value="all" ${sev === "all" ? "selected" : ""}>Toutes gravités</option>
-          <option value="critical" ${sev === "critical" ? "selected" : ""}>Critique</option>
-          <option value="high" ${sev === "high" ? "selected" : ""}>Haute</option>
-          <option value="medium" ${sev === "medium" ? "selected" : ""}>Moyenne</option>
-          <option value="low" ${sev === "low" ? "selected" : ""}>Faible</option>
-        </select>
-        <button class="btn btn-sm" id="exp-al-csv">Export CSV</button>
-        <button class="btn btn-sm" id="exp-al-json">Export JSON</button>
-        <span class="muted small" style="margin-left:auto;">${rows.length} alertes</span>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Heure</th><th>Gravité</th><th>Type</th><th>Client</th><th>Cible</th><th>Détail</th></tr></thead>
-          <tbody>
-            ${rows.slice(0, 200).map((a) => `
-              <tr>
-                <td class="mono muted">${fmtTime(a.ts)}</td>
-                <td>${severityBadge(a.severity)}</td>
-                <td>${esc(a.rule_name || a.kind)}</td>
-                <td class="mono">${esc(a.client)}</td>
-                <td class="mono">${esc(a.target)}</td>
-                <td>${esc(a.detail)}</td>
-              </tr>
-            `).join("") || `<tr><td colspan="6" class="muted">Aucune alerte</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-    `;
+      ${statStrip(SEV.slice().reverse().map(([, l, c], j) => [l, fmtNum(sev[3 - j]), sev[3 - j] ? c : "", "alert"]),
+        `<h3 class="panel-title">Répartition par type</h3><span class="muted small">${fmtNum(s.totals.alerts)} alertes</span>`,
+        `<div class="bars" style="gap:9px">${byKind.map(([k, v]) => `
+          <div class="bar-row"><span class="bar-name">${esc(kindLabel(k))}</span><span class="bar-val">${fmtNum(v)}</span>
+            <span class="bar-track" style="height:6px"><span class="a" style="width:${(v / kMax) * 100}%"></span></span></div>`).join("") || `<div class="loading small" style="padding:20px">Aucune alerte détectée</div>`}</div>`)}
+      <section class="panel flush">
+        ${listToolbar("al", state.alertsFilter.q, "Filtrer cible, client, détail…", `
+          <select class="input" id="al-sev" style="width:170px">
+            <option value="all" ${sevF === "all" ? "selected" : ""}>Toutes les gravités</option>
+            ${SEV.slice().reverse().map(([k, l]) => `<option value="${k}" ${sevF === k ? "selected" : ""}>${l}</option>`).join("")}
+          </select>`, `${fmtNum(rows.length)} alertes`)}
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>Heure</th><th>Gravité</th><th>Type</th><th>Client</th><th>Cible</th><th>Score</th><th>Détail</th></tr></thead>
+          <tbody>${rows.slice(0, 250).map((a) => `
+            <tr>
+              <td class="mono faint nowrap">${fmtTime(a.ts)}</td>
+              <td>${severityBadge(a.severity)}</td>
+              <td class="nowrap">${esc(a.rule_name || kindLabel(a.kind))}</td>
+              <td class="mono nowrap">${esc(a.client)}</td>
+              <td class="mono wrap">${esc(a.target)}</td>
+              <td><div class="inbar" style="min-width:90px"><span class="inbar-track"><span class="inbar-fill block" style="width:${clamp((a.score || 0) * 100, 0, 100)}%"></span></span><span class="inbar-v">${Math.round((a.score || 0) * 100)}</span></div></td>
+              <td class="muted">${esc(a.detail)}</td>
+            </tr>`).join("") || `<tr><td colspan="7" class="empty">Aucune alerte</td></tr>`}</tbody>
+        </table></div>
+      </section>`;
+  }
+
+  /* ── Historique ─────────────────────────────────────────── */
+  function heatmap(points) {
+    if (!points || !points.length) return `<div class="loading small">Aucune donnée sur 7 jours</div>`;
+    const days = [];
+    const map = new Map();
+    points.forEach((p) => {
+      const d = new Date(p.t * 60000);
+      const key = d.toDateString();
+      if (!map.has(key)) { map.set(key, new Array(24).fill(0)); days.push([key, d]); }
+      map.get(key)[d.getHours()] += (p.requests || 0) + (p.dns || 0);
+    });
+    const recent = days.slice(-7);
+    const max = Math.max(1, ...recent.flatMap(([k]) => map.get(k)));
+    const lvl = (v) => (v <= 0 ? 0 : Math.ceil((v / max) * 5));
+    const shade = (l) => (l === 0 ? "var(--raised)" : `color-mix(in srgb, var(--s1) ${[0, 22, 40, 58, 78, 100][l]}%, var(--raised))`);
+    let html = "";
+    recent.forEach(([k, d]) => {
+      html += `<span class="heat-y">${esc(d.toLocaleDateString("fr-FR", { weekday: "short" }).replace(".", ""))}</span>`;
+      map.get(k).forEach((v, h) => {
+        html += `<span class="heat-cell" style="background:${shade(lvl(v))}" title="${esc(d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }))} · ${h} h : ${fmtNum(v)} requêtes"></span>`;
+      });
+    });
+    html += `<span></span>${Array.from({ length: 24 }, (_, h) => `<span class="heat-x">${h % 3 === 0 ? `${h} h` : ""}</span>`).join("")}`;
+    return `<div class="heat">${html}</div>
+      <div class="heat-scale" style="justify-content:flex-end;margin-top:6px">Moins ${[0, 1, 2, 3, 4, 5].map((l) => `<span style="background:${shade(l)}"></span>`).join("")} Plus · pic ${fmtNum(max)}/h</div>`;
   }
 
   function renderHistory() {
@@ -604,299 +864,323 @@
     const ranges = [["1h", "1 h"], ["24h", "24 h"], ["7j", "7 j"], ["30j", "30 j"]];
     const bar = `
       <div class="toolbar">
-        ${ranges.map(([k, lbl]) => `<button class="btn btn-sm ${state.historyRange === k ? "btn-primary" : ""}" data-range="${k}">${lbl}</button>`).join("")}
-        <button class="btn btn-sm" id="hist-refresh" style="margin-left:auto;">Actualiser</button>
-      </div>
-    `;
-    if (!d) return `${bar}<div class="card muted">Chargement de l'historique SQLite…</div>`;
-    if (d.error) return `${bar}<div class="card muted">${esc(d.error)}</div>`;
+        <div class="seg inline">${ranges.map(([k, l]) => `<button data-range="${k}" class="${state.historyRange === k ? "active" : ""}">${l}</button>`).join("")}</div>
+        <span class="spacer"></span>
+        <button class="btn btn-sm" id="hist-refresh">${ico("refresh")}Actualiser</button>
+      </div>`;
+    if (!d) return `${bar}<div class="loading">Chargement de l'historique…</div>`;
+    if (d.error) return `${bar}<div class="banner err">${ico("alert")}${esc(d.error)}</div>`;
+    const tot = d.totals?.totals || d.totals || {};
+    const pts = d.series || [];
+    const long = state.historyRange === "7j" || state.historyRange === "30j";
+    const lbl = (p) => {
+      const dt = new Date(p.t * 60000);
+      return long ? dt.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" }) : dt.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    };
 
-    const tot = d.totals || {};
     return `
       ${bar}
-      <div class="grid-4">
-        <div class="card"><div class="kpi-label">Requêtes</div><div class="kpi-value">${fmtNum(tot.requests)}</div></div>
-        <div class="card"><div class="kpi-label">Bloquées</div><div class="kpi-value">${fmtNum(tot.blocked)}</div></div>
-        <div class="card"><div class="kpi-label">DNS</div><div class="kpi-value">${fmtNum(tot.dns)}</div></div>
-        <div class="card"><div class="kpi-label">Alertes</div><div class="kpi-value">${fmtNum(tot.alerts)}</div></div>
+      ${kpiCards([
+        ["Requêtes web", `${fmtNum(tot.blocked)} bloquées`, fmtCompact(tot.requests), "var(--s1)", "requests"],
+        ["Requêtes DNS", `${fmtNum(tot.dns_blocked || 0)} bloquées`, fmtCompact(tot.dns), "var(--s2)", "dns"],
+        ["Volume", `↑ ${fmtBytes(tot.bytes_up)} envoyés`, fmtBytes((tot.bytes_up || 0) + (tot.bytes_down || 0)), "var(--text)", "bytes_down"],
+        ["Alertes", "sur la période", fmtNum(tot.alerts), tot.alerts ? "var(--block)" : "var(--text)", "alerts"],
+      ], pts)}
+
+      <section class="panel">
+        <div class="panel-head"><div><h3 class="panel-title">Évolution : <span class="k1">Web</span> <span class="vs">VS</span> <span class="k2">DNS</span></h3>
+          <div class="panel-sub">Agrégation par ${esc(d.stepLabel)}</div></div>
+          <div class="legend"><span><i style="background:var(--s1)"></i>Web</span><span><i style="background:var(--s2)"></i>DNS</span><span style="color:var(--block)"><i class="dash"></i>Bloquées</span></div></div>
+        ${timeChart({
+          id: "hist", points: pts, height: 280,
+          series: [
+            { key: "dns", color: "var(--s2)", fillOpacity: 0.2 },
+            { key: "requests", color: "var(--s1)", fillOpacity: 0.32, width: 2 },
+            { key: "blocked", color: "var(--s3)", fill: false, dash: true, width: 1.4 },
+          ],
+          xLabel: lbl,
+          tip: (p, i, all) => {
+            const prev = all[i - 1];
+            const delta = prev && prev.requests ? ((p.requests - prev.requests) / prev.requests) * 100 : null;
+            return tipHtml(new Date(p.t * 60000).toLocaleString("fr-FR", { hour12: false, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }),
+              `${fmtNum(p.requests)} req.`, [
+                ["var(--s2)", "DNS", fmtNum(p.dns)],
+                ["var(--s3)", "Bloquées", fmtNum(p.blocked)],
+                ["var(--muted)", "Volume", fmtBytes((p.bytes_up || 0) + (p.bytes_down || 0))],
+                ["var(--warn)", "Alertes", fmtNum(p.alerts)],
+              ], delta);
+          },
+        })}
+      </section>
+
+      <div class="grid">
+        <section class="panel c7">
+          <div class="panel-head"><div><h3 class="panel-title">Activité par heure</h3><div class="panel-sub">Requêtes web et DNS sur les 7 derniers jours</div></div></div>
+          ${state.heatData ? heatmap(state.heatData) : `<div class="loading small">Chargement…</div>`}
+        </section>
+        <section class="panel c5">
+          <div class="panel-head"><div><h3 class="panel-title">Alertes par période</h3><div class="panel-sub">Nombre d'alertes par intervalle</div></div></div>
+          ${timeChart({
+            id: "hist-al", type: "bars", points: pts, height: 190,
+            series: [{ key: "alerts", color: "var(--block)" }],
+            xLabel: lbl,
+            tip: (p) => tipHtml(lbl(p), `${fmtNum(p.alerts)} alertes`, []),
+          })}
+        </section>
       </div>
-      <div class="card">
-        <div class="card-header"><h3 class="card-title">Historique du trafic</h3></div>
-        ${renderChart(d.series || [], "requests", "blocked")}
-      </div>
-      <div class="card">
-        <div class="card-header"><h3 class="card-title">Alertes enregistrées</h3></div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Date</th><th>Gravité</th><th>Type</th><th>Client</th><th>Cible</th><th>Détail</th></tr></thead>
-            <tbody>
-              ${(d.alerts || []).map((a) => `
-                <tr>
-                  <td class="mono muted">${fmtDateTime(a.ts)}</td>
-                  <td>${severityBadge(a.severity)}</td>
-                  <td>${esc(a.rule_name || a.kind)}</td>
-                  <td class="mono">${esc(a.client)}</td>
-                  <td class="mono">${esc(a.target)}</td>
-                  <td>${esc(a.detail)}</td>
-                </tr>
-              `).join("") || `<tr><td colspan="6" class="muted">Aucune alerte sur la période</td></tr>`}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
+
+      <section class="panel flush">
+        <div class="panel-head"><div><h3 class="panel-title">Alertes enregistrées</h3><div class="panel-sub">${fmtNum((d.alerts || []).length)} dernières</div></div></div>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>Date</th><th>Gravité</th><th>Type</th><th>Client</th><th>Cible</th><th>Détail</th></tr></thead>
+          <tbody>${(d.alerts || []).map((a) => `
+            <tr>
+              <td class="mono faint nowrap">${fmtDateTime(a.ts)}</td>
+              <td>${severityBadge(a.severity)}</td>
+              <td class="nowrap">${esc(a.rule_name || kindLabel(a.kind))}</td>
+              <td class="mono nowrap">${esc(a.client)}</td>
+              <td class="mono wrap">${esc(a.target)}</td>
+              <td class="muted">${esc(a.detail)}</td>
+            </tr>`).join("") || `<tr><td colspan="6" class="empty">Aucune alerte sur la période</td></tr>`}</tbody>
+        </table></div>
+      </section>`;
   }
 
+  /* ── Configuration ──────────────────────────────────────── */
+  const sw = (id, on, attrs = "") => `<label class="switch"><input type="checkbox" ${id ? `id="${id}"` : ""} ${attrs} ${on ? "checked" : ""}><span></span></label>`;
+  const optRow = (icon, hue, title, desc, control) => `
+    <div class="opt-row"><div class="opt-main"><span class="opt-ico" style="--hue:${hue}">${ico(icon)}</span>
+      <div style="min-width:0"><div class="opt-t">${title}</div>${desc ? `<div class="opt-d mono" title="${esc(desc)}">${esc(desc)}</div>` : ""}</div></div>${control}</div>`;
+
   function renderFilter() {
-    if (!state.configData) return `<div class="card muted">Chargement de la configuration…</div>`;
+    if (!state.configData) return `<div class="loading">Chargement de la configuration…</div>`;
     const f = state.configData.config.filter;
-    const st = state.status;
+    const st = state.status || {};
+    const cats = (state.snapshot?.blocked_by_category || []).slice().sort((a, b) => b[1] - a[1]);
+    const cMax = Math.max(1, ...cats.map(([, v]) => v));
+    const hues = ["#F59E0B", "#F6465D", "#A855F7", "#3B82F6", "#06B6D4", "#10B981"];
+
     return `
       <div class="toolbar">
-        <button class="btn btn-primary" id="btn-update-lists" ${state.listUpdateBusy ? "disabled" : ""}>
-          ${state.listUpdateBusy ? "Téléchargement…" : "Mettre à jour les listes"}
-        </button>
-        <button class="btn" id="btn-reload-filter">Recharger le filtrage</button>
-        <span class="pill" style="margin-left:auto;">${fmtNum(st?.filter_domains || 0)} domaines actifs</span>
+        <button class="btn btn-primary" id="btn-update-lists" ${state.listUpdateBusy ? "disabled" : ""}>${ico("download")}${state.listUpdateBusy ? "Téléchargement…" : "Mettre à jour les listes"}</button>
+        <button class="btn" id="btn-reload-filter">${ico("refresh")}Recharger le filtrage</button>
+        <span class="spacer"></span>
+        <span class="badge brand plain">${fmtNum(st.filter_domains || 0)} domaines actifs</span>
+        ${st.lists_updated_ms ? `<span class="muted small">mises à jour le ${fmtDateTime(st.lists_updated_ms)}</span>` : ""}
+      </div>
+      ${(st.filter_errors || []).length ? `<div class="banner err">${ico("alert")}${esc(st.filter_errors.join(" · "))}</div>` : ""}
+
+      <div class="grid">
+        <section class="panel c7">
+          <div class="panel-head"><div><h3 class="panel-title">Listes de blocage</h3><div class="panel-sub">${(f.lists || []).filter((l) => l.enabled).length} actives sur ${(f.lists || []).length}</div></div>
+            <div class="sec-title"><span class="muted small">Filtrage activé</span>${sw("flt-enabled", f.enabled)}</div></div>
+          <div>${(f.lists || []).map((l, i) => optRow("list", hues[i % hues.length], `${esc(l.name)} <span class="badge muted plain" style="margin-left:6px">${esc(l.category)}</span>`, l.url, sw(null, l.enabled, `data-list-idx="${i}"`))).join("") || `<div class="loading small">Aucune liste configurée</div>`}</div>
+        </section>
+
+        <section class="panel c5">
+          <div class="panel-head"><div><h3 class="panel-title">Blocages par catégorie</h3><div class="panel-sub">Depuis le démarrage</div></div></div>
+          <div class="bars">${cats.map(([c, v], i) => `
+            <div class="bar-row"><span class="bar-name">${esc(c)}</span><span class="bar-val" style="color:${hues[i % hues.length]}">${fmtNum(v)}</span>
+              <span class="bar-track" style="height:6px"><span style="width:${(v / cMax) * 100}%;background:${hues[i % hues.length]}"></span></span></div>`).join("") || `<div class="loading small">Aucun blocage pour l'instant</div>`}</div>
+        </section>
       </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Listes de blocage</h3></div>
-          ${(f.lists || []).map((l, idx) => `
-            <div class="switch-row">
-              <div>
-                <div><b>${esc(l.name)}</b> <span class="badge muted">${esc(l.category)}</span></div>
-                <div class="muted small mono">${esc(l.url)}</div>
-              </div>
-              <input type="checkbox" data-list-idx="${idx}" ${l.enabled ? "checked" : ""}>
-            </div>
-          `).join("") || `<div class="muted small">Aucune liste configurée.</div>`}
+      <section class="panel">
+        <div class="panel-head"><h3 class="panel-title">Listes manuelles et types de fichiers</h3>
+          <button class="btn btn-primary" id="btn-save-filter">${ico("check")}Enregistrer et appliquer</button></div>
+        <div class="form-grid">
+          <div class="field"><label>Domaines bloqués (un par ligne)</label><textarea class="input code" style="min-height:150px" id="flt-block" spellcheck="false">${esc((f.block_domains || []).join("\n"))}</textarea></div>
+          <div class="field"><label>Exceptions toujours autorisées (un par ligne)</label><textarea class="input code" style="min-height:150px" id="flt-allow" spellcheck="false">${esc((f.allow_domains || []).join("\n"))}</textarea></div>
         </div>
-
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Options &amp; Listes manuelles</h3></div>
-          <div class="switch-row">
-            <span>Filtrage activé</span>
-            <input type="checkbox" id="flt-enabled" ${f.enabled ? "checked" : ""}>
-          </div>
-          <div class="field" style="margin-top:10px;">
-            <label>Domaines bloqués manuellement (un par ligne)</label>
-            <textarea class="input code" style="min-height:90px;" id="flt-block">${esc((f.block_domains || []).join("\n"))}</textarea>
-          </div>
-          <div class="field" style="margin-top:10px;">
-            <label>Domaines autorisés / exceptions (un par ligne)</label>
-            <textarea class="input code" style="min-height:90px;" id="flt-allow">${esc((f.allow_domains || []).join("\n"))}</textarea>
-          </div>
-          <div class="field" style="margin-top:10px;">
-            <label>Extensions bloquées (séparées par des virgules)</label>
-            <input class="input" id="flt-ext" value="${esc((f.blocked_extensions || []).join(", "))}">
-          </div>
-          <div style="margin-top:12px;">
-            <button class="btn btn-primary" id="btn-save-filter">Enregistrer et appliquer</button>
-          </div>
-        </div>
-      </div>
-    `;
+        <div class="field"><label>Extensions bloquées</label><input class="input mono" id="flt-ext" value="${esc((f.blocked_extensions || []).join(", "))}"><span class="hint">Séparées par des virgules, par exemple : exe, msi, scr</span></div>
+      </section>`;
   }
 
   function renderRules() {
-    if (!state.rulesData) return `<div class="card muted">Chargement des règles…</div>`;
+    if (!state.rulesData) return `<div class="loading">Chargement des règles…</div>`;
     const rd = state.rulesData;
+    const rules = rd.rules || [];
     return `
       <div class="toolbar">
-        <button class="btn btn-primary" id="btn-save-rules">Enregistrer et recharger</button>
-        <button class="btn" id="btn-reload-rules">Recharger depuis le disque</button>
-        <span class="muted small mono" style="margin-left:auto;">${esc(rd.path || "")}</span>
+        <button class="btn btn-primary" id="btn-save-rules">${ico("check")}Enregistrer et recharger</button>
+        <button class="btn" id="btn-reload-rules">${ico("refresh")}Recharger depuis le disque</button>
+        <span class="spacer"></span>
+        <span class="muted small mono">${esc(rd.path || "")}</span>
       </div>
-      ${rd.error ? `<div class="banner">Erreur de syntaxe : ${esc(rd.error)}</div>` : ""}
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Fichier TOML</h3></div>
+      ${rd.error ? `<div class="banner err">${ico("alert")}Erreur de syntaxe : ${esc(rd.error)}</div>` : ""}
+      <div class="grid">
+        <section class="panel c7">
+          <div class="panel-head"><h3 class="panel-title">Fichier TOML</h3><span class="muted small">Ctrl+S pour enregistrer</span></div>
           <textarea id="rules-editor" class="input code" spellcheck="false">${esc(rd.content || "")}</textarea>
-        </div>
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Règles analysées (${(rd.rules || []).length})</h3></div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>ID</th><th>Nom</th><th>Gravité</th><th>État</th></tr></thead>
-              <tbody>
-                ${(rd.rules || []).map((r) => `
-                  <tr>
-                    <td class="mono">${esc(r.id)}</td>
-                    <td>${esc(r.name)}</td>
-                    <td>${esc(r.severity)}</td>
-                    <td>${r.enabled ? `<span class="badge ok">Active</span>` : `<span class="badge muted">Inactive</span>`}</td>
-                  </tr>
-                `).join("") || `<tr><td colspan="4" class="muted">Aucune règle</td></tr>`}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    `;
+        </section>
+        <section class="panel flush c5">
+          <div class="panel-head"><div><h3 class="panel-title">Règles analysées</h3><div class="panel-sub">${rules.filter((r) => r.enabled).length} actives sur ${rules.length}</div></div></div>
+          <div class="table-wrap" style="max-height:none"><table class="data">
+            <thead><tr><th>Identifiant</th><th>Nom</th><th>Gravité</th><th>État</th></tr></thead>
+            <tbody>${rules.map((r) => `
+              <tr><td class="mono">${esc(r.id)}</td><td>${esc(r.name)}</td><td>${severityBadge(({ faible: "low", moyenne: "medium", haute: "high", critique: "critical" })[String(r.severity).toLowerCase()] || String(r.severity).toLowerCase())}</td>
+                <td>${r.enabled ? `<span class="badge ok">Active</span>` : `<span class="badge muted">Inactive</span>`}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">Aucune règle</td></tr>`}</tbody>
+          </table></div>
+        </section>
+      </div>`;
   }
 
   function renderSettings() {
-    if (!state.configData) return `<div class="card muted">Chargement de la configuration…</div>`;
-    const cd = state.configData;
-    const c = cd.config;
+    if (!state.configData) return `<div class="loading">Chargement de la configuration…</div>`;
+    const cd = state.configData, c = cd.config;
+    const field = (label, id, value, extra = "", hint = "") => `<div class="field"><label for="${id}">${label}</label><input class="input ${extra.includes("mono") ? "mono" : ""}" id="${id}" value="${esc(value ?? "")}" ${extra.replace("mono", "")}>${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
     return `
-      ${cd.restart_needed ? `<div class="banner">Certains paramètres modifiés (adresses d'écoute, TLS ou mode) nécessitent un redémarrage de <code>ferrox-web</code>.</div>` : ""}
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Proxy &amp; DNS</h3></div>
+      ${cd.restart_needed ? `<div class="banner">${ico("info")}Certains paramètres (adresses d'écoute, TLS ou mode) ne s'appliqueront qu'au redémarrage de <code>ferrox-web</code>.</div>` : ""}
+      <div class="grid">
+        <section class="panel c6">
+          <div class="panel-head"><div class="sec-title"><span class="opt-ico" style="--hue:#6366F1">${ico("server")}</span><h3 class="panel-title">Proxy</h3></div>${sw("cfg-proxy-en", c.proxy.enabled)}</div>
           <div class="form-grid">
-            <div class="field"><label>Proxy activé</label><input type="checkbox" id="cfg-proxy-en" ${c.proxy.enabled ? "checked" : ""}></div>
-            <div class="field"><label>Écoute Proxy</label><input class="input" id="cfg-proxy-listen" value="${esc(c.proxy.listen)}"></div>
-            <div class="field"><label>Transparent HTTP</label><input class="input" id="cfg-tr-http" value="${esc(c.proxy.transparent_http || "")}"></div>
-            <div class="field"><label>Transparent HTTPS</label><input class="input" id="cfg-tr-https" value="${esc(c.proxy.transparent_https || "")}"></div>
-            <div class="field"><label>DNS activé</label><input type="checkbox" id="cfg-dns-en" ${c.dns.enabled ? "checked" : ""}></div>
-            <div class="field"><label>Écoute DNS</label><input class="input" id="cfg-dns-listen" value="${esc(c.dns.listen)}"></div>
-            <div class="field"><label>Résolveurs amont (virgules)</label><input class="input" id="cfg-dns-up" value="${esc((c.dns.upstreams || []).join(", "))}"></div>
-            <div class="field"><label>Réseaux autorisés Proxy (virgules)</label><input class="input" id="cfg-proxy-allow" value="${esc((c.proxy.allow || []).join(", "))}"></div>
+            ${field("Adresse d'écoute", "cfg-proxy-listen", c.proxy.listen, "mono")}
+            ${field("Réseaux autorisés", "cfg-proxy-allow", (c.proxy.allow || []).join(", "), "mono", "CIDR séparés par des virgules")}
+            ${field("Transparent HTTP", "cfg-tr-http", c.proxy.transparent_http, "mono placeholder='désactivé'")}
+            ${field("Transparent HTTPS", "cfg-tr-https", c.proxy.transparent_https, "mono placeholder='désactivé'")}
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Interception TLS, CA &amp; PAC</h3></div>
-          <div class="switch-row">
-            <span>Interception TLS (MITM)</span>
-            <input type="checkbox" id="cfg-tls-mitm" ${c.tls.mitm ? "checked" : ""}>
+        </section>
+        <section class="panel c6">
+          <div class="panel-head"><div class="sec-title"><span class="opt-ico" style="--hue:#3B82F6">${ico("dns")}</span><h3 class="panel-title">DNS</h3></div>${sw("cfg-dns-en", c.dns.enabled)}</div>
+          <div class="form-grid">
+            ${field("Adresse d'écoute", "cfg-dns-listen", c.dns.listen, "mono")}
+            ${field("Résolveurs amont", "cfg-dns-up", (c.dns.upstreams || []).join(", "), "mono", "Séparés par des virgules")}
           </div>
-          <div class="field" style="margin-top:8px;">
-            <label>Validité CA (jours)</label>
-            <input class="input" type="number" id="cfg-tls-days" value="${c.tls.ca_validity_days}">
-          </div>
-          <div class="muted small" style="margin:10px 0;">
-            Certificat CA : <span class="mono">${esc(cd.ca_path)}</span> (${cd.ca_exists ? "présent" : "absent"})
+        </section>
+        <section class="panel c6">
+          <div class="panel-head"><div class="sec-title"><span class="opt-ico" style="--hue:#10B981">${ico("shield")}</span><h3 class="panel-title">Interception TLS et autorité de certification</h3></div>${sw("cfg-tls-mitm", c.tls.mitm)}</div>
+          <div class="form-grid">
+            ${field("Validité de la CA (jours)", "cfg-tls-days", c.tls.ca_validity_days, "type='number' min='1'")}
+            <div class="field"><label>Certificat</label><div class="input mono" style="display:flex;align-items:center;gap:8px;overflow:hidden"><span class="dot ${cd.ca_exists ? "ok" : "off"}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(cd.ca_path)}">${esc(cd.ca_path)}</span></div></div>
           </div>
           <div class="toolbar">
-            <button class="btn btn-sm" id="btn-ca-gen">Générer la CA</button>
-            <button class="btn btn-sm btn-danger" id="btn-ca-renew">Régénérer la CA</button>
-            <a class="btn btn-sm" href="/api/v1/ca/download">Télécharger CA (.pem)</a>
-            <a class="btn btn-sm" href="/api/v1/pac">Télécharger proxy.pac</a>
+            <button class="btn btn-sm" id="btn-ca-gen">${ico("key")}Générer la CA</button>
+            <button class="btn btn-sm btn-danger" id="btn-ca-renew">${ico("refresh")}Régénérer</button>
+            <a class="btn btn-sm" href="/api/v1/ca/download">${ico("download")}CA (.pem)</a>
+            <a class="btn btn-sm" href="/api/v1/pac">${ico("download")}proxy.pac</a>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Détection &amp; Journaux</h3></div>
+        </section>
+        <section class="panel c6">
+          <div class="panel-head"><div class="sec-title"><span class="opt-ico" style="--hue:#06B6D4">${ico("pulse")}</span><h3 class="panel-title">Détection, journaux et API</h3></div></div>
           <div class="form-grid">
-            <div class="field"><label>Seuil CV balise C2</label><input class="input" type="number" step="0.01" id="cfg-det-cv" value="${c.detect.beacon_cv_max}"></div>
-            <div class="field"><label>Min. occurrences balise</label><input class="input" type="number" id="cfg-det-min" value="${c.detect.beacon_min_count}"></div>
-            <div class="field"><label>Exfiltration (Mo)</label><input class="input" type="number" id="cfg-det-mb" value="${c.detect.exfil_single_mb}"></div>
-            <div class="field"><label>Rétention journaux (jours)</label><input class="input" type="number" id="cfg-log-ret" value="${c.log.retention_days}"></div>
-            <div class="field"><label>Dossier journaux</label><input class="input" id="cfg-log-dir" value="${esc(c.log.dir || "")}"></div>
-            <div class="field"><label>Jeton API Bearer</label><input class="input" type="password" id="cfg-api-tok" value="${esc(c.api.token || "")}"></div>
+            ${field("Seuil de régularité des balises (CV)", "cfg-det-cv", c.detect.beacon.max_cv, "type='number' step='0.01'")}
+            ${field("Occurrences minimales d'une balise", "cfg-det-min", c.detect.beacon.min_events, "type='number'")}
+            ${field("Exfiltration (Mo par requête)", "cfg-det-mb", c.detect.exfil.single_upload_mb, "type='number'")}
+            ${field("Rétention des journaux (jours)", "cfg-log-ret", c.log.retention_days, "type='number'")}
+            ${field("Dossier des journaux", "cfg-log-dir", c.log.dir, "mono placeholder='par défaut'")}
+            ${field("Jeton API Bearer", "cfg-api-tok", c.api.token, "type='password' placeholder='aucun'")}
           </div>
-        </div>
+        </section>
       </div>
-
       <div class="toolbar">
-        <button class="btn btn-primary" id="btn-save-settings">Enregistrer la configuration</button>
+        <button class="btn btn-primary" id="btn-save-settings">${ico("check")}Enregistrer la configuration</button>
         <span class="muted small mono">${esc(cd.config_file)}</span>
-      </div>
-    `;
+      </div>`;
   }
 
+  /* ── Évènements de page ─────────────────────────────────── */
   function bindViewEvents() {
-    document.querySelectorAll("[data-jump]").forEach((b) =>
-      b.addEventListener("click", () => switchPage(b.dataset.jump))
-    );
-    if (state.page === "traffic") {
-      $("tr-q")?.addEventListener("input", (e) => { state.trafficFilter.q = e.target.value; render(); });
-      $("tr-act")?.addEventListener("change", (e) => { state.trafficFilter.action = e.target.value; render(); });
-      $("exp-tr-csv")?.addEventListener("click", () => exportData("traffic", "csv"));
-      $("exp-tr-json")?.addEventListener("click", () => exportData("traffic", "json"));
+    document.querySelectorAll("#view [data-jump]").forEach((b) => b.addEventListener("click", () => switchPage(b.dataset.jump)));
+    const on = (id, ev, fn) => $(id)?.addEventListener(ev, fn);
+
+    if (state.page === "overview") {
+      document.querySelectorAll("[data-live]").forEach((b) => b.addEventListener("click", () => {
+        state.liveRange = Number(b.dataset.live);
+        localStorage.setItem("ferrox_range", state.liveRange);
+        clearHover();
+        poll(true);
+      }));
+    } else if (state.page === "traffic") {
+      on("tr-q", "input", (e) => { state.trafficFilter.q = e.target.value; render(); });
+      on("tr-act", "change", (e) => { state.trafficFilter.action = e.target.value; render(); });
+      on("exp-tr-csv", "click", () => exportData("traffic", "csv"));
+      on("exp-tr-json", "click", () => exportData("traffic", "json"));
     } else if (state.page === "dns") {
-      $("dns-q")?.addEventListener("input", (e) => { state.dnsFilter.q = e.target.value; render(); });
-      $("dns-act")?.addEventListener("change", (e) => { state.dnsFilter.action = e.target.value; render(); });
-      $("exp-dns-csv")?.addEventListener("click", () => exportData("dns", "csv"));
-      $("exp-dns-json")?.addEventListener("click", () => exportData("dns", "json"));
+      on("dns-q", "input", (e) => { state.dnsFilter.q = e.target.value; render(); });
+      on("dns-act", "change", (e) => { state.dnsFilter.action = e.target.value; render(); });
+      on("exp-dns-csv", "click", () => exportData("dns", "csv"));
+      on("exp-dns-json", "click", () => exportData("dns", "json"));
     } else if (state.page === "alerts") {
-      $("al-q")?.addEventListener("input", (e) => { state.alertsFilter.q = e.target.value; render(); });
-      $("al-sev")?.addEventListener("change", (e) => { state.alertsFilter.severity = e.target.value; render(); });
-      $("exp-al-csv")?.addEventListener("click", () => exportData("alerts", "csv"));
-      $("exp-al-json")?.addEventListener("click", () => exportData("alerts", "json"));
+      on("al-q", "input", (e) => { state.alertsFilter.q = e.target.value; render(); });
+      on("al-sev", "change", (e) => { state.alertsFilter.severity = e.target.value; render(); });
+      on("exp-al-csv", "click", () => exportData("alerts", "csv"));
+      on("exp-al-json", "click", () => exportData("alerts", "json"));
     } else if (state.page === "history") {
-      document.querySelectorAll("[data-range]").forEach((b) =>
-        b.addEventListener("click", () => { state.historyRange = b.dataset.range; loadHistory(); })
-      );
-      $("hist-refresh")?.addEventListener("click", loadHistory);
+      document.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => { state.historyRange = b.dataset.range; state.historyData = null; render(); loadHistory(); }));
+      on("hist-refresh", "click", loadHistory);
     } else if (state.page === "filter") {
-      $("btn-update-lists")?.addEventListener("click", async () => {
+      on("btn-update-lists", "click", async () => {
         state.listUpdateBusy = true; render();
         try {
           const r = await api("/api/v1/filter/update-lists", { method: "POST" });
           toast(`Listes mises à jour : ${fmtNum(r.total_domains)} domaines`);
-          await poll();
-        } catch (e) { toast(e.message, "err"); }
-        finally { state.listUpdateBusy = false; render(); }
+          await poll(true);
+        } catch (e) { toast(e.message, "err"); } finally { state.listUpdateBusy = false; render(); }
       });
-      $("btn-reload-filter")?.addEventListener("click", async () => {
+      on("btn-reload-filter", "click", async () => {
         try {
           const r = await api("/api/v1/filter/reload", { method: "POST" });
           toast(`Filtrage rechargé : ${fmtNum(r.total_domains)} domaines`);
-          await poll();
+          await poll(true);
         } catch (e) { toast(e.message, "err"); }
       });
-      $("btn-save-filter")?.addEventListener("click", async () => {
+      on("btn-save-filter", "click", async () => {
         const next = structuredClone(state.configData.config);
         next.filter.enabled = $("flt-enabled").checked;
-        document.querySelectorAll("[data-list-idx]").forEach((cb) => {
-          next.filter.lists[Number(cb.dataset.listIdx)].enabled = cb.checked;
-        });
-        const lines = (v) => v.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        document.querySelectorAll("[data-list-idx]").forEach((cb) => { next.filter.lists[Number(cb.dataset.listIdx)].enabled = cb.checked; });
+        const lines = (v) => v.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
         next.filter.block_domains = lines($("flt-block").value);
         next.filter.allow_domains = lines($("flt-allow").value);
-        next.filter.blocked_extensions = $("flt-ext").value.split(",").map((s) => s.trim()).filter(Boolean);
+        next.filter.blocked_extensions = $("flt-ext").value.split(",").map((x) => x.trim()).filter(Boolean);
         await saveConfig(next);
       });
     } else if (state.page === "rules") {
-      $("btn-save-rules")?.addEventListener("click", async () => {
+      const save = async () => {
         try {
-          const content = $("rules-editor").value;
-          const r = await api("/api/v1/rules", { method: "PUT", body: JSON.stringify({ content }) });
+          const r = await api("/api/v1/rules", { method: "PUT", body: JSON.stringify({ content: $("rules-editor").value }) });
           toast(`Règles enregistrées (${r.enabled} actives)`);
           await loadRules();
         } catch (e) { toast(e.message, "err"); }
+      };
+      on("btn-save-rules", "click", save);
+      on("btn-reload-rules", "click", loadRules);
+      on("rules-editor", "keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          const el = e.target, a = el.selectionStart;
+          el.setRangeText("  ", a, el.selectionEnd, "end");
+        }
       });
-      $("btn-reload-rules")?.addEventListener("click", loadRules);
     } else if (state.page === "settings") {
-      $("btn-ca-gen")?.addEventListener("click", async () => {
-        try {
-          await api("/api/v1/ca/generate", { method: "POST" });
-          toast("Autorité de certification prête");
-          await loadConfig();
-        } catch (e) { toast(e.message, "err"); }
+      on("btn-ca-gen", "click", async () => {
+        try { await api("/api/v1/ca/generate", { method: "POST" }); toast("Autorité de certification prête"); await loadConfig(); } catch (e) { toast(e.message, "err"); }
       });
-      $("btn-ca-renew")?.addEventListener("click", async () => {
+      on("btn-ca-renew", "click", async () => {
         if (!confirm("Régénérer la CA invalidera l'ancienne sur les postes clients. Continuer ?")) return;
-        try {
-          await api("/api/v1/ca/renew", { method: "POST" });
-          toast("CA régénérée");
-          await loadConfig();
-        } catch (e) { toast(e.message, "err"); }
+        try { await api("/api/v1/ca/renew", { method: "POST" }); toast("CA régénérée"); await loadConfig(); } catch (e) { toast(e.message, "err"); }
       });
-      $("btn-save-settings")?.addEventListener("click", async () => {
+      on("btn-save-settings", "click", async () => {
         const next = structuredClone(state.configData.config);
-        const csv = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
+        const csv = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
+        const v = (id) => $(id).value.trim();
         next.proxy.enabled = $("cfg-proxy-en").checked;
-        next.proxy.listen = $("cfg-proxy-listen").value.trim();
-        next.proxy.transparent_http = $("cfg-tr-http").value.trim() || null;
-        next.proxy.transparent_https = $("cfg-tr-https").value.trim() || null;
+        next.proxy.listen = v("cfg-proxy-listen");
+        next.proxy.transparent_http = v("cfg-tr-http") || null;
+        next.proxy.transparent_https = v("cfg-tr-https") || null;
         next.proxy.allow = csv($("cfg-proxy-allow").value);
         next.dns.enabled = $("cfg-dns-en").checked;
-        next.dns.listen = $("cfg-dns-listen").value.trim();
+        next.dns.listen = v("cfg-dns-listen");
         next.dns.upstreams = csv($("cfg-dns-up").value);
         next.tls.mitm = $("cfg-tls-mitm").checked;
-        next.tls.ca_validity_days = Number($("cfg-tls-days").value) || 365;
-        next.detect.beacon_cv_max = Number($("cfg-det-cv").value) || 0.15;
-        next.detect.beacon_min_count = Number($("cfg-det-min").value) || 6;
-        next.detect.exfil_single_mb = Number($("cfg-det-mb").value) || 50;
-        next.log.retention_days = Number($("cfg-log-ret").value) || 30;
-        next.log.dir = $("cfg-log-dir").value.trim() || null;
-        next.api.token = $("cfg-api-tok").value.trim() || null;
+        next.tls.ca_validity_days = Number(v("cfg-tls-days")) || 365;
+        next.detect.beacon.max_cv = Number(v("cfg-det-cv")) || 0.15;
+        next.detect.beacon.min_events = Number(v("cfg-det-min")) || 6;
+        next.detect.exfil.single_upload_mb = Number(v("cfg-det-mb")) || 50;
+        next.log.retention_days = Number(v("cfg-log-ret")) || 30;
+        next.log.dir = v("cfg-log-dir") || null;
+        next.api.token = v("cfg-api-tok") || null;
         await saveConfig(next);
       });
     }
@@ -905,48 +1189,75 @@
   async function saveConfig(next) {
     try {
       const r = await api("/api/v1/config", { method: "PUT", body: JSON.stringify(next) });
-      toast(r.restart_needed ? "Enregistré (redémarrage requis pour certains ports/TLS)" : "Configuration enregistrée et appliquée");
+      toast(r.restart_needed ? "Enregistré : redémarrage requis pour certains paramètres" : "Configuration enregistrée et appliquée");
       await loadConfig();
-      await poll();
+      await poll(true);
     } catch (e) { toast(e.message, "err"); }
   }
 
-  function render() {
+  /* ── Rendu ──────────────────────────────────────────────── */
+  const RENDER = { overview: renderOverview, traffic: renderTraffic, dns: renderDns, alerts: renderAlerts, history: renderHistory, filter: renderFilter, rules: renderRules, settings: renderSettings };
+
+  function render(enter = false) {
     const meta = PAGES[state.page];
     $("page-title").textContent = meta.title;
     $("page-subtitle").textContent = meta.sub;
-    document.querySelectorAll(".nav-tab, .chip").forEach((b) => b.classList.toggle("active", b.dataset.page === state.page));
+    document.title = `${meta.title} · Ferrox`;
+    document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === state.page));
 
     const view = $("view");
-    const activeId = document.activeElement?.id;
-    const selStart = document.activeElement?.selectionStart;
-    if (state.page === "overview") view.innerHTML = renderOverview();
-    else if (state.page === "traffic") view.innerHTML = renderTraffic();
-    else if (state.page === "dns") view.innerHTML = renderDns();
-    else if (state.page === "alerts") view.innerHTML = renderAlerts();
-    else if (state.page === "history") view.innerHTML = renderHistory();
-    else if (state.page === "filter") view.innerHTML = renderFilter();
-    else if (state.page === "rules") view.innerHTML = renderRules();
-    else if (state.page === "settings") view.innerHTML = renderSettings();
+    const active = document.activeElement;
+    const activeId = active?.id;
+    const sel = active && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
+    const wraps = [...view.querySelectorAll(".table-wrap")].map((w) => w.scrollTop);
 
+    view.classList.toggle("enter", enter);
+    view.innerHTML = RENDER[state.page]();
+    applyIcons(view);
     bindViewEvents();
-    applyIcons();
-    if (activeId && $(activeId) && ["tr-q", "dns-q", "al-q"].includes(activeId)) {
+    bindCharts();
+    measureCharts();
+
+    view.querySelectorAll(".table-wrap").forEach((w, i) => { if (wraps[i]) w.scrollTop = wraps[i]; });
+    if (activeId && activeId !== "global-search" && $(activeId) && view.contains($(activeId))) {
       const el = $(activeId);
-      el.focus();
-      if (typeof selStart === "number") el.setSelectionRange(selStart, selStart);
+      el.focus({ preventScroll: true });
+      if (sel && typeof el.setSelectionRange === "function") try { el.setSelectionRange(sel[0], sel[1]); } catch { /* champ sans sélection */ }
     }
   }
 
+  // Pages éditables : on ne les réécrit pas pendant la saisie.
+  const LIVE_PAGES = ["overview", "traffic", "dns", "alerts"];
+
+  function updateChrome() {
+    const s = state.snapshot, st = state.status;
+    if (!s) return;
+    $("uptime-pill").textContent = fmtUptime(s.uptime_s);
+    const n = s.totals.alerts;
+    $("nav-alerts").textContent = n > 999 ? "999+" : n;
+    $("nav-alerts").classList.toggle("hidden", n === 0);
+    $("bell-dot").classList.toggle("hidden", n === 0);
+    state.ratePeak = Math.max(state.ratePeak * 0.995, state.rateDown + state.rateUp, 1);
+    $("engine-meter-fill").style.width = `${clamp(((state.rateDown + state.rateUp) / state.ratePeak) * 100, 2, 100)}%`;
+    $("engine-sub").textContent = `${fmtNum(s.totals.active_connections)} connexions · ${fmtBytes(state.rateDown + state.rateUp)}/s`;
+    if (st?.version) $("side-version").textContent = `Proxy · DNS · v${st.version}`;
+    if (st?.version) $("crumb-ver").textContent = st.version;
+    $("status-dot").className = `dot ${!state.online ? "danger" : state.paused ? "warn" : "ok pulse"}`;
+    $("status-label").textContent = !state.online ? "Hors ligne" : state.paused ? "En pause" : "En direct";
+  }
+
+  /* ── Chargements ────────────────────────────────────────── */
   async function loadHistory() {
-    const map = { "1h": [1, 1], "24h": [24, 30], "7j": [168, 360], "30j": [720, 1440] };
-    const [hours, step] = map[state.historyRange] || [24, 30];
+    const map = { "1h": [1, 1, "minute"], "24h": [24, 30, "30 minutes"], "7j": [168, 360, "6 heures"], "30j": [720, 1440, "jour"] };
+    const [hours, step, stepLabel] = map[state.historyRange] || map["24h"];
     try {
-      const [s, alerts] = await Promise.all([
+      const [s, alerts, heat] = await Promise.all([
         api(`/api/v1/history/series?hours=${hours}&step=${step}`),
         api(`/api/v1/history/alerts?limit=200`),
+        api(`/api/v1/history/series?hours=168&step=60`).catch(() => null),
       ]);
-      state.historyData = { series: s.series, totals: s.totals, alerts };
+      state.historyData = { series: s.series, totals: s.totals, alerts, stepLabel };
+      state.heatData = heat ? heat.series : [];
     } catch (e) {
       state.historyData = { error: e.message };
     }
@@ -954,24 +1265,22 @@
   }
 
   async function loadConfig() {
-    try {
-      state.configData = await api("/api/v1/config");
-    } catch (e) { toast(e.message, "err"); }
+    try { state.configData = await api("/api/v1/config"); } catch (e) { toast(e.message, "err"); }
     if (state.page === "filter" || state.page === "settings") render();
   }
 
   async function loadRules() {
-    try {
-      state.rulesData = await api("/api/v1/rules");
-    } catch (e) { toast(e.message, "err"); }
+    try { state.rulesData = await api("/api/v1/rules"); } catch (e) { toast(e.message, "err"); }
     if (state.page === "rules") render();
   }
 
-  async function poll() {
-    if (state.paused) return;
+  let polling = false;
+  async function poll(force = false) {
+    if ((state.paused && !force) || polling) return;
+    polling = true;
     try {
       const [snap, st] = await Promise.all([
-        api("/api/v1/snapshot?recent=250&alerts=200&series=60&top=10"),
+        api(`/api/v1/snapshot?recent=300&alerts=300&series=${state.liveRange}&top=10`),
         api("/api/v1/status"),
       ]);
       if (state.prevTotals) {
@@ -981,60 +1290,65 @@
       state.prevTotals = snap.totals;
       state.snapshot = snap;
       state.status = st;
-
-      $("uptime-pill").textContent = `Ferrox · ${fmtUptime(snap.uptime_s)}`;
-      $("kpi-req").textContent = fmtCompact(snap.totals.requests);
-      $("kpi-req-sub").textContent = `${fmtNum(snap.totals.blocked)} bloquées`;
-      $("kpi-dns").textContent = fmtCompact(snap.totals.dns_queries);
-      const cachePct = snap.totals.dns_queries ? ((snap.totals.dns_cached / snap.totals.dns_queries) * 100).toFixed(0) : "0";
-      $("kpi-dns-sub").textContent = `${cachePct}% cache`;
-      $("kpi-rate").textContent = `${fmtBytes(state.rateDown)}/s`;
-      $("bell-dot").classList.toggle("hidden", snap.totals.alerts === 0);
-      $("status-dot").className = "live-dot ok";
-      $("status-label").textContent = "En direct";
-
-      if (["overview", "traffic", "dns", "alerts"].includes(state.page)) render();
+      state.online = true;
+      updateChrome();
+      if (LIVE_PAGES.includes(state.page)) render();
     } catch {
-      $("status-dot").className = "live-dot danger";
-      $("status-label").textContent = "Hors ligne";
+      state.online = false;
+      updateChrome();
+    } finally {
+      polling = false;
     }
   }
 
   function switchPage(page) {
     if (!PAGES[page]) return;
+    clearHover();
     state.page = page;
+    $("side").classList.remove("open");
     if (page === "history") loadHistory();
     else if (page === "filter" || page === "settings") loadConfig();
     else if (page === "rules") loadRules();
-    render();
+    render(true);
+    window.scrollTo({ top: 0 });
+    if (location.hash.slice(1) !== page) history.replaceState(null, "", `#${page}`);
   }
 
-  document.querySelectorAll(".nav-tab, .chip").forEach((b) =>
-    b.addEventListener("click", () => switchPage(b.dataset.page))
-  );
-  $("brand-home")?.addEventListener("click", () => switchPage("overview"));
-  $("btn-alerts-bell")?.addEventListener("click", () => switchPage("alerts"));
-  $("btn-quick-filter")?.addEventListener("click", () => switchPage("filter"));
-  $("btn-quick-settings")?.addEventListener("click", () => switchPage("settings"));
+  function setTheme(t) {
+    state.theme = t;
+    document.documentElement.setAttribute("data-theme", t);
+    localStorage.setItem("ferrox_theme", t);
+    document.querySelectorAll("[data-theme-set]").forEach((b) => b.classList.toggle("active", b.dataset.themeSet === t));
+  }
 
-  $("btn-pause").addEventListener("click", () => {
-    state.paused = !state.paused;
-    $("status-label").textContent = state.paused ? "En pause" : "En direct";
-    $("status-dot").className = `live-dot ${state.paused ? "warn" : "ok"}`;
-  });
+  function setPaused(p) {
+    state.paused = p;
+    $("btn-pause").classList.toggle("paused", p);
+    $("pause-label").textContent = p ? "Reprendre" : "Pause";
+    $("pause-ico").setAttribute("data-ico", p ? "play" : "pause");
+    applyIcons($("btn-pause"));
+    updateChrome();
+    if (!p) poll();
+  }
 
-  $("btn-theme").addEventListener("click", () => {
-    state.theme = state.theme === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", state.theme);
-    localStorage.setItem("ferrox_theme", state.theme);
-    $("theme-ico").setAttribute("data-ico", state.theme === "dark" ? "sun" : "moon");
-    applyIcons();
-  });
+  /* ── Démarrage ──────────────────────────────────────────── */
+  const qTheme = new URLSearchParams(location.search).get("theme");
+  setTheme(qTheme === "light" || qTheme === "dark" ? qTheme : state.theme);
+  applyIcons();
+  if (PAGES[location.hash.slice(1)]) state.page = location.hash.slice(1);
+  window.addEventListener("hashchange", () => { const p = location.hash.slice(1); if (PAGES[p] && p !== state.page) switchPage(p); });
 
-  $("global-search")?.addEventListener("keydown", (e) => {
+  document.querySelectorAll(".nav-item").forEach((b) => b.addEventListener("click", () => switchPage(b.dataset.page)));
+  document.querySelectorAll("[data-theme-set]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeSet)));
+  $("brand-home").addEventListener("click", () => switchPage("overview"));
+  $("btn-alerts-bell").addEventListener("click", () => switchPage("alerts"));
+  $("btn-pause").addEventListener("click", () => setPaused(!state.paused));
+  $("btn-menu").addEventListener("click", () => $("side").classList.toggle("open"));
+
+  $("global-search").addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
-    const val = e.target.value.trim();
-    state.trafficFilter.q = val;
+    state.trafficFilter.q = e.target.value.trim();
+    e.target.blur();
     switchPage("traffic");
   });
 
@@ -1042,19 +1356,29 @@
     state.token = $("token-input").value.trim();
     sessionStorage.setItem("ferrox_token", state.token);
     $("auth-modal").classList.add("hidden");
-    poll();
+    poll(true);
   });
+  let resizeT = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => { if (document.querySelector(".chart[data-chart]")) render(); }, 120);
+  });
+  $("token-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("token-submit").click(); });
 
   window.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement?.tagName || "")) {
+      e.preventDefault();
+      $("global-search").focus();
+      return;
+    }
     if (!e.ctrlKey && !e.metaKey) return;
-    const order = ["overview", "traffic", "dns", "alerts", "history", "filter", "rules", "settings"];
     const idx = Number(e.key) - 1;
-    if (idx >= 0 && idx < order.length) { e.preventDefault(); switchPage(order[idx]); }
-    else if (e.key.toLowerCase() === "t") { e.preventDefault(); $("btn-theme").click(); }
-    else if (e.key.toLowerCase() === "p") { e.preventDefault(); $("btn-pause").click(); }
+    if (idx >= 0 && idx < ORDER.length) { e.preventDefault(); switchPage(ORDER[idx]); }
+    else if (e.key.toLowerCase() === "p") { e.preventDefault(); setPaused(!state.paused); }
   });
+  window.addEventListener("scroll", () => { if (state.hover) clearHover(); }, { passive: true });
 
-  render();
-  poll();
-  setInterval(poll, 1000);
+  switchPage(state.page);
+  poll(true);
+  setInterval(() => { if (!document.hidden) poll(); }, 1000);
 })();

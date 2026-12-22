@@ -218,16 +218,26 @@ fn connect_limited_to_allowed_ports() {
     s.read_exact(&mut buf).unwrap();
     assert_eq!(&buf, b"ping");
 
-    // Débit en temps réel : les octets du tunnel encore ouvert sont déjà comptés.
-    let t = engine
-        .snapshot(ferrox_core::SnapshotOpts {
-            recent: 0,
-            alerts: 0,
-            series: 0,
-            top: 0,
-        })
-        .totals;
-    assert!(t.live_bytes_up >= 4 && t.live_bytes_down >= 4, "{t:?}");
+    // Débit en temps réel : les octets du tunnel encore ouvert sont comptés. Le compteur
+    // descendant avance juste après l'écriture vers le client : on peut lire l'écho avant.
+    let totals = || {
+        engine
+            .snapshot(ferrox_core::SnapshotOpts {
+                recent: 0,
+                alerts: 0,
+                series: 0,
+                top: 0,
+            })
+            .totals
+    };
+    assert!(
+        wait_for(|| {
+            let t = totals();
+            t.live_bytes_up >= 4 && t.live_bytes_down >= 4
+        }),
+        "{:?}",
+        totals()
+    );
 
     // Rechargement du filtrage à chaud : le tunnel ouvert continue (ENF-06).
     let mut f = cfg.filter.clone();
@@ -420,9 +430,10 @@ fn ipv6_upstream_without_port_is_accepted() {
 
 // ---------------------------------------------------------------- 0.3 à 1.0
 
-/// Attend qu'une condition devienne vraie (le pipeline écrit chaque seconde).
+/// Attend qu'une condition devienne vraie, 10 s au plus : le pipeline ne travaille
+/// qu'une fois par seconde, et les tests tournent en parallèle sur une machine chargée.
 fn wait_for(mut f: impl FnMut() -> bool) -> bool {
-    for _ in 0..40 {
+    for _ in 0..100 {
         if f() {
             return true;
         }
@@ -502,16 +513,23 @@ fn history_records_minutes() {
         .expect("historique actif")
         .to_path_buf();
     let now = ferrox_core::event::now_ms();
-    assert!(wait_for(|| {
+    let read = || {
         ferrox_core::history::HistoryReader::open(&path)
             .and_then(|r| r.totals(now - 120_000, now + 120_000))
-            .is_ok_and(|t| t.totals.requests >= 3)
-    }));
+    };
+    assert!(
+        wait_for(|| read().is_ok_and(|t| t.totals.requests >= 3)),
+        "{:?}",
+        read().map(|t| t.totals)
+    );
 }
 
 #[test]
 fn rules_reload_without_restart() {
-    let cfg = base_config();
+    let mut cfg = base_config();
+    // Hôte bloqué : réponse 403 immédiate, sans passer par le résolveur du système (lent
+    // sous charge pour .invalid). Les règles s'appliquent aussi aux requêtes bloquées.
+    cfg.filter.custom_block = vec!["lab.invalid".into()];
     let (engine, dir) = start(&cfg);
     let proxy = addr_of(&engine, "Proxy");
     // Fichier d'exemple créé au premier démarrage.
@@ -528,7 +546,7 @@ fn rules_reload_without_restart() {
     engine.reload_rules();
     assert!(wait_for(|| engine.info().rules_loaded == 1));
 
-    let _ = get(proxy, "http://www.lab.invalid/", "");
+    assert_eq!(status(&get(proxy, "http://www.lab.invalid/", "")), 403);
     let stats = engine.stats();
     assert!(wait_for(|| stats.alerts_since(0).iter().any(|a| a
         .rule

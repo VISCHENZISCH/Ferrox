@@ -34,21 +34,18 @@ Les exécutables de chaque version sont sur la page [Releases](https://github.co
 
 | Système | Archive | Contenu |
 |---|---|---|
-| Linux x86-64 | `ferrox-<version>-linux-x86_64.tar.gz` | `ferrox`, `ferroxd`, unité systemd |
-| Windows x86-64 | `ferrox-<version>-windows-x86_64.zip` | `ferrox.exe`, `ferroxd.exe` |
-| macOS (Apple Silicon et Intel) | `ferrox-<version>-macos-universal.tar.gz` | `Ferrox.app`, `ferrox`, `ferroxd` |
+| Linux x86-64 | `ferrox-<version>-linux-x86_64.tar.gz` | `ferrox-web`, `ferroxd`, unité systemd |
+| Windows x86-64 | `ferrox-<version>-windows-x86_64.zip` | `ferrox-web.exe`, `ferroxd.exe` |
+| macOS (Apple Silicon et Intel) | `ferrox-<version>-macos-universal.tar.gz` | `ferrox-web`, `ferroxd` |
 
-`SHA256SUMS.txt` donne les sommes de contrôle. Les binaires ne sont pas signés par un éditeur : sous macOS, autorisez l'application avec `xattr -dr com.apple.quarantine Ferrox.app` ; sous Windows, SmartScreen demande une confirmation au premier lancement.
-
-L'application de bureau a besoin d'un pilote graphique Vulkan, Metal, DirectX 12 ou OpenGL ; sous Linux, des bibliothèques `libxkbcommon` et Wayland ou X11 de la session.
+`SHA256SUMS.txt` donne les sommes de contrôle. Les binaires ne sont pas signés par un éditeur : sous macOS, levez la quarantaine avec `xattr -dr com.apple.quarantine ferrox-web ferroxd` ; sous Windows, SmartScreen demande une confirmation au premier lancement.
 
 ## Compiler
 
 ```sh
 cargo build --release
-./target/release/ferrox      # application de bureau (Linux, Windows, macOS)
+./target/release/ferrox-web  # moteur et console web (http://127.0.0.1:8080/)
 ./target/release/ferroxd     # service sans interface
-./target/release/ferrox-web  # service avec interface web (http://127.0.0.1:8080/)
 ```
 
 Réglez ensuite le navigateur ou le système sur le proxy `127.0.0.1:3128`. Le DNS écoute sur `127.0.0.1:5335`.
@@ -74,13 +71,12 @@ iptables -t nat -A PREROUTING -i <lan> -p tcp --dport 80  -j REDIRECT --to-port 
 iptables -t nat -A PREROUTING -i <lan> -p tcp --dport 443 -j REDIRECT --to-port 8443
 ```
 
-**Raccourcis** : `Ctrl+1` à `Ctrl+8` pour changer de page (`Ctrl+1` à `Ctrl+6` sur bureau), `Ctrl+T` pour le thème, `Ctrl+P` pour mettre en pause.
+**Raccourcis** : `Ctrl+1` à `Ctrl+8` pour changer de page, `Ctrl+T` pour le thème, `Ctrl+P` pour mettre en pause.
 
 ## Structure
 
 ```
 crates/ferrox-core      moteur : proxy, DNS, filtrage, détection, journaux
-crates/ferrox-desktop   interface de bureau (iced)
 crates/ferrox-web       interface web et serveur HTTP d'administration
 crates/ferrox-cli       service ferroxd
 ```
@@ -91,4 +87,4 @@ Service Linux : voir [packaging/ferroxd.service](packaging/ferroxd.service). His
 
 ## Licence
 
-MIT. Les polices IBM Plex Sans et JetBrains Mono sont sous licence OFL. Les icônes et le logo ont été dessinés pour le projet.
+MIT. Les polices Figtree et JetBrains Mono sont sous licence OFL. Les icônes et le logo ont été dessinés pour le projet.

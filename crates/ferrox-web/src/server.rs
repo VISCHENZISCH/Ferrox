@@ -27,43 +27,53 @@ use tokio::net::TcpListener;
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 const APP_CSS: &str = include_str!("../assets/app.css");
 const APP_JS: &str = include_str!("../assets/app.js");
-const LOGO_MARK_TPL: &str = include_str!("../../ferrox-desktop/assets/logo-mark.svg.tpl");
+const LOGO_MARK_TPL: &str = include_str!("../assets/logo-mark.svg.tpl");
 
-const FONT_REGULAR: &[u8] =
-    include_bytes!("../../ferrox-desktop/assets/fonts/IBMPlexSans-Regular.ttf");
-const FONT_MEDIUM: &[u8] =
-    include_bytes!("../../ferrox-desktop/assets/fonts/IBMPlexSans-Medium.ttf");
-const FONT_SEMIBOLD: &[u8] =
-    include_bytes!("../../ferrox-desktop/assets/fonts/IBMPlexSans-SemiBold.ttf");
-const FONT_BOLD: &[u8] = include_bytes!("../../ferrox-desktop/assets/fonts/IBMPlexSans-Bold.ttf");
-const FONT_MONO: &[u8] =
-    include_bytes!("../../ferrox-desktop/assets/fonts/JetBrainsMono-Regular.ttf");
+const FONT_FIGTREE: &[u8] = include_bytes!("../assets/fonts/Figtree.ttf");
+const FONT_LOGO: &[u8] = include_bytes!("../assets/fonts/Unbounded.ttf");
+const FONT_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
 
-fn desktop_icon(name: &str) -> Option<&'static str> {
+fn icon_svg(name: &str) -> Option<&'static str> {
     Some(match name {
-        "overview" => include_str!("../../ferrox-desktop/assets/icons/overview.svg"),
-        "traffic" => include_str!("../../ferrox-desktop/assets/icons/traffic.svg"),
-        "dns" => include_str!("../../ferrox-desktop/assets/icons/dns.svg"),
-        "alert" => include_str!("../../ferrox-desktop/assets/icons/alert.svg"),
-        "history" => include_str!("../../ferrox-desktop/assets/icons/history.svg"),
-        "rules" => include_str!("../../ferrox-desktop/assets/icons/rules.svg"),
-        "filter" => include_str!("../../ferrox-desktop/assets/icons/filter.svg"),
-        "settings" => include_str!("../../ferrox-desktop/assets/icons/settings.svg"),
-        "sun" => include_str!("../../ferrox-desktop/assets/icons/sun.svg"),
-        "moon" => include_str!("../../ferrox-desktop/assets/icons/moon.svg"),
-        "pause" => include_str!("../../ferrox-desktop/assets/icons/pause.svg"),
-        "play" => include_str!("../../ferrox-desktop/assets/icons/play.svg"),
-        "search" => include_str!("../../ferrox-desktop/assets/icons/search.svg"),
-        "export" => include_str!("../../ferrox-desktop/assets/icons/export.svg"),
-        "refresh" => include_str!("../../ferrox-desktop/assets/icons/refresh.svg"),
-        "download" => include_str!("../../ferrox-desktop/assets/icons/download.svg"),
-        "lock" => include_str!("../../ferrox-desktop/assets/icons/lock.svg"),
-        "key" => include_str!("../../ferrox-desktop/assets/icons/key.svg"),
-        "shield" => include_str!("../../ferrox-desktop/assets/icons/shield.svg"),
-        "check" => include_str!("../../ferrox-desktop/assets/icons/check.svg"),
-        "server" => include_str!("../../ferrox-desktop/assets/icons/server.svg"),
-        "chart" => include_str!("../../ferrox-desktop/assets/icons/chart.svg"),
-        "sliders" => include_str!("../../ferrox-desktop/assets/icons/sliders.svg"),
+        "overview" => include_str!("../assets/icons/overview.svg"),
+        "traffic" => include_str!("../assets/icons/traffic.svg"),
+        "dns" => include_str!("../assets/icons/dns.svg"),
+        "alert" => include_str!("../assets/icons/alert.svg"),
+        "history" => include_str!("../assets/icons/history.svg"),
+        "rules" => include_str!("../assets/icons/rules.svg"),
+        "filter" => include_str!("../assets/icons/filter.svg"),
+        "settings" => include_str!("../assets/icons/settings.svg"),
+        "sun" => include_str!("../assets/icons/sun.svg"),
+        "moon" => include_str!("../assets/icons/moon.svg"),
+        "pause" => include_str!("../assets/icons/pause.svg"),
+        "play" => include_str!("../assets/icons/play.svg"),
+        "search" => include_str!("../assets/icons/search.svg"),
+        "export" => include_str!("../assets/icons/export.svg"),
+        "refresh" => include_str!("../assets/icons/refresh.svg"),
+        "download" => include_str!("../assets/icons/download.svg"),
+        "lock" => include_str!("../assets/icons/lock.svg"),
+        "key" => include_str!("../assets/icons/key.svg"),
+        "shield" => include_str!("../assets/icons/shield.svg"),
+        "check" => include_str!("../assets/icons/check.svg"),
+        "server" => include_str!("../assets/icons/server.svg"),
+        "chart" => include_str!("../assets/icons/chart.svg"),
+        "sliders" => include_str!("../assets/icons/sliders.svg"),
+        "globe" => include_str!("../assets/icons/globe.svg"),
+        "host" => include_str!("../assets/icons/host.svg"),
+        "pulse" => include_str!("../assets/icons/pulse.svg"),
+        "clock" => include_str!("../assets/icons/clock.svg"),
+        "list" => include_str!("../assets/icons/list.svg"),
+        "file" => include_str!("../assets/icons/file.svg"),
+        "plus" => include_str!("../assets/icons/plus.svg"),
+        "up" => include_str!("../assets/icons/up.svg"),
+        "down" => include_str!("../assets/icons/down.svg"),
+        "dots" => include_str!("../assets/icons/dots.svg"),
+        "external" => include_str!("../assets/icons/external.svg"),
+        "info" => include_str!("../assets/icons/info.svg"),
+        "close" => include_str!("../assets/icons/close.svg"),
+        "arrow" => include_str!("../assets/icons/arrow.svg"),
+        "stop" => include_str!("../assets/icons/stop.svg"),
+        "sort" => include_str!("../assets/icons/sort.svg"),
         _ => return None,
     })
 }
@@ -175,10 +185,16 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
     // Assets statiques publics pour permettre l'affichage de la page et la saisie éventuelle du jeton.
     if method == Method::GET || method == Method::HEAD {
         match path.as_str() {
-            "/" | "/index.html" => return reply(StatusCode::OK, "text/html; charset=utf-8", INDEX_HTML),
+            "/" | "/index.html" => {
+                return reply(StatusCode::OK, "text/html; charset=utf-8", INDEX_HTML)
+            }
             "/assets/app.css" => return reply(StatusCode::OK, "text/css; charset=utf-8", APP_CSS),
             "/assets/app.js" => {
-                return reply(StatusCode::OK, "application/javascript; charset=utf-8", APP_JS)
+                return reply(
+                    StatusCode::OK,
+                    "application/javascript; charset=utf-8",
+                    APP_JS,
+                )
             }
             "/assets/logo.svg" => {
                 let svg = LOGO_MARK_TPL
@@ -186,18 +202,8 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
                     .replace("{BASE}", "#FFFFFF");
                 return reply(StatusCode::OK, "image/svg+xml", svg);
             }
-            "/assets/fonts/IBMPlexSans-Regular.ttf" => {
-                return reply(StatusCode::OK, "font/ttf", FONT_REGULAR)
-            }
-            "/assets/fonts/IBMPlexSans-Medium.ttf" => {
-                return reply(StatusCode::OK, "font/ttf", FONT_MEDIUM)
-            }
-            "/assets/fonts/IBMPlexSans-SemiBold.ttf" => {
-                return reply(StatusCode::OK, "font/ttf", FONT_SEMIBOLD)
-            }
-            "/assets/fonts/IBMPlexSans-Bold.ttf" => {
-                return reply(StatusCode::OK, "font/ttf", FONT_BOLD)
-            }
+            "/assets/fonts/Figtree.ttf" => return reply(StatusCode::OK, "font/ttf", FONT_FIGTREE),
+            "/assets/fonts/Unbounded.ttf" => return reply(StatusCode::OK, "font/ttf", FONT_LOGO),
             "/assets/fonts/JetBrainsMono-Regular.ttf" => {
                 return reply(StatusCode::OK, "font/ttf", FONT_MONO)
             }
@@ -206,7 +212,7 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
                     .strip_prefix("/assets/icons/")
                     .and_then(|s| s.strip_suffix(".svg"))
                 {
-                    if let Some(svg) = desktop_icon(name) {
+                    if let Some(svg) = icon_svg(name) {
                         return reply(StatusCode::OK, "image/svg+xml", svg);
                     }
                 }
@@ -250,7 +256,11 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
             json(&stats.alerts_since(num(&q, "since", 0u64)))
         }
         (Method::GET | Method::HEAD, p @ ("/api/v1/history/series" | "/api/v1/history/alerts")) => {
-            let Some(hpath) = state.engine.history_path().map(std::path::Path::to_path_buf) else {
+            let Some(hpath) = state
+                .engine
+                .history_path()
+                .map(std::path::Path::to_path_buf)
+            else {
                 return error(StatusCode::NOT_FOUND, "historique désactivé");
             };
             let is_series = p.ends_with("series");
@@ -323,8 +333,7 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
         }
         (Method::POST, "/api/v1/filter/update-lists") => {
             let filter_cfg = state.config.read().filter.clone();
-            let results =
-                ferrox_core::filter::lists::update_lists(&filter_cfg, &state.paths).await;
+            let results = ferrox_core::filter::lists::update_lists(&filter_cfg, &state.paths).await;
             let report = state.engine.reload_filter(&filter_cfg);
             json(&serde_json::json!({
                 "results": results,
@@ -385,7 +394,9 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
             };
             let parsed = match RuleSet::parse(&payload.content) {
                 Ok(s) => s,
-                Err(e) => return error(StatusCode::BAD_REQUEST, &format!("règles invalides : {e}")),
+                Err(e) => {
+                    return error(StatusCode::BAD_REQUEST, &format!("règles invalides : {e}"))
+                }
             };
             let rules_file = {
                 let cfg = state.config.read();
@@ -510,14 +521,14 @@ mod tests {
     }
 
     #[test]
-    fn desktop_icons_embedded() {
+    fn icons_embedded() {
         for name in [
-            "overview", "traffic", "dns", "alert", "history", "rules", "filter", "settings",
-            "sun", "moon", "search",
+            "overview", "traffic", "dns", "alert", "history", "rules", "filter", "settings", "sun",
+            "moon", "search",
         ] {
-            assert!(desktop_icon(name).is_some(), "missing icon {name}");
+            assert!(icon_svg(name).is_some(), "missing icon {name}");
         }
-        assert!(desktop_icon("nonexistent").is_none());
+        assert!(icon_svg("nonexistent").is_none());
     }
 
     #[test]
