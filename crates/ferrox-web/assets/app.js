@@ -217,8 +217,8 @@
     const vals = (p, s) => Number(p[s.key] || 0);
     const rawMax = stacked
       ? Math.max(...points.map((p) => sum(series, (s) => vals(p, s))))
-      : Math.max(...points.flatMap((p) => series.map((s) => vals(p, s))));
-    const max = niceMax(Math.max(1, rawMax * 1.08));
+      : Math.max(...points.flatMap((p) => series.map((s) => vals(p, s))), ...(opts.focus ? points.map((p) => Number(p[opts.focus.barKey] || 0)) : [0]));
+    const max = niceMax(Math.max(1, rawMax * (opts.focus ? 1.45 : 1.08)));
     const left = axis ? 46 : 0, bottom = axis ? 26 : 0, top = axis ? 8 : 2;
     const sz = plotSize[id];
     const W = sz ? sz[0] : 1000, H = sz ? sz[1] : Math.max(40, height - top - bottom);
@@ -256,6 +256,29 @@
         body += `</g>`;
       });
     } else {
+      const fo = opts.focus;
+      let focusLines = null;
+      if (fo) {
+        // Barres fines du total, période de pointe en orange, aire nette par-dessus.
+        const slot = W / Math.max(1, n - 1);
+        const bw = clamp(Math.round(slot * 0.34), 2, 6);
+        const [f0, f1] = fo.range;
+        const x0 = clamp(Math.round(X(f0) - slot / 2), 0, W), x1 = clamp(Math.round(X(f1) + slot / 2), 0, W);
+        body += `<rect x="${x0}" y="0" width="${x1 - x0}" height="${H}" fill="var(--focus)" fill-opacity="0.06"/>`;
+        let bars = "", hot = "";
+        points.forEach((p, i) => {
+          const v = Number(p[fo.barKey] || 0);
+          const h = Math.max(2, H - Math.round(Y(v)));
+          const r = `<path d="${topRounded(Math.round(X(i) - bw / 2), H - h, bw, h, bw / 2)}"/>`;
+          if (i >= f0 && i <= f1) hot += r; else bars += r;
+        });
+        body += `<g fill="${fo.barColor}" fill-opacity="0.26">${bars}</g><g fill="var(--focus)">${hot}</g>`;
+        fo.marks.forEach((i) => {
+          const x = Math.round(X(i)), y = Math.round(Y(Number(points[i][fo.barKey] || 0)));
+          body += `<path d="M${x - 5},${y - 10} L${x + 5},${y - 10} L${x},${y - 3} Z" fill="var(--focus)"/>`;
+        });
+        focusLines = [x0, x1];
+      }
       series.forEach((s, k) => {
         const pts = points.map((p, i) => [X(i), Y(vals(p, s))]);
         coords[s.key] = pts;
@@ -265,9 +288,16 @@
           const o = s.fillOpacity ?? 0.26;
           defs.push(`<linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s.color}" stop-opacity="${o}"/><stop offset="0.6" stop-color="${s.color}" stop-opacity="${(o * 0.35).toFixed(3)}"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/></linearGradient>`);
           body += `<path d="${line} L${W},${H} L0,${H} Z" fill="url(#${gid})"/>`;
+          if (focusLines) {
+            // Dans la période de pointe, l'aire devient pleine.
+            defs.push(`<clipPath id="c-${gid}"><rect x="${focusLines[0]}" y="0" width="${focusLines[1] - focusLines[0]}" height="${H}"/></clipPath>`);
+            defs.push(`<linearGradient id="${gid}-f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s.color}" stop-opacity="0.95"/><stop offset="1" stop-color="${s.color}" stop-opacity="0.45"/></linearGradient>`);
+            body += `<path d="${line} L${W},${H} L0,${H} Z" fill="url(#${gid}-f)" clip-path="url(#c-${gid})"/>`;
+          }
         }
         body += `<path d="${line}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? 'stroke-dasharray="5 4"' : ""}/>`;
       });
+      if (focusLines) body += focusLines.filter((x) => x > 0 && x < W).map((x) => `<line x1="${px(x)}" x2="${px(x)}" y1="0" y2="${H}" stroke="var(--focus-edge)" stroke-width="1.5" shape-rendering="crispEdges"/>`).join("");
     }
     body += `<line class="xh" id="xh-${id}" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--muted)" stroke-dasharray="3 4" shape-rendering="crispEdges"/>`;
     if (stacked) body += `<rect class="xh" id="xb-${id}" x="0" y="0" width="${(W / n).toFixed(2)}" height="${H}" rx="5" fill="var(--text)" fill-opacity="0.05"/>`;
@@ -283,6 +313,19 @@
         xl += `<span style="position:absolute;bottom:0;left:calc(${left}px + (100% - ${left}px) * ${xp});transform:${align};white-space:nowrap">${esc(xLabel ? xLabel(points[i], i) : i)}</span>`;
       }
     }
+    const marks = opts.focus && sz ? (() => {
+      const m = opts.focus.marks;
+      const top = (i) => Y(Number(points[i][opts.focus.barKey] || 0)) - 14;
+      // L'étiquette s'ouvre vers l'intérieur du graphique ; deux repères proches s'empilent.
+      const close = m.length === 2 && X(m[1]) - X(m[0]) < 260;
+      const row = close ? Math.max(78, Math.min(...m.map(top))) : 0;
+      return m.map((i, j) => {
+        const xp = X(i);
+        const shift = xp > W / 2 ? "calc(-100% + 12px)" : "-12px";
+        const y = close ? row - (j === 0 ? 44 : 0) : Math.max(34, top(i));
+        return `<div class="focus-tag" style="left:${xp.toFixed(1)}px;top:${y.toFixed(1)}px;transform:translate(${shift},-100%)">${opts.focus.label(points[i])}</div>`;
+      }).join("");
+    })() : "";
     const dots = stacked ? "" : series.map((s) => `<span class="xh xh-dot" data-k="${s.key}" style="position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;background:var(--panel);border:2.5px solid ${s.color};box-shadow:0 0 0 4px color-mix(in srgb, ${s.color} 22%, transparent)"></span>`).join("");
 
     charts[id] = { n, points, series, coords, max, stacked, tip: opts.tip, W, H };
@@ -291,7 +334,7 @@
         <div class="axis-y" style="position:absolute;inset:0;font-size:11.5px;color:var(--faint);pointer-events:none">${yl}</div>
         <div class="plot" style="position:absolute;left:${left}px;right:0;top:${top}px;bottom:${bottom}px">
           <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs>${defs.join("")}</defs>${body}</svg>
-          ${dots}
+          ${dots}${marks}
         </div>
         <div style="position:absolute;inset:0;font-size:11.5px;color:var(--faint);pointer-events:none">${xl}</div>
       </div>`;
@@ -393,27 +436,65 @@
   }
 
   // Cartes d'indicateurs : icône et libellé, valeur, contexte, tendance récente.
-  function kpiCards(list, points) {
-    return `<div class="kpis">${list.map(([l, sub, v, tone, key]) => `
-      <section class="kpi" style="--tone:${tone}">
-        <div class="kpi-head">${ico(KPI_ICO[key] || "chart", "kpi-ico")}<span class="kpi-lbl">${esc(l)}</span></div>
-        <div class="kpi-body">
-          <div class="kpi-main"><div class="kpi-val num">${esc(v)}</div><div class="kpi-sub">${esc(sub)}</div></div>
-          ${miniBars(points, key, tone === "var(--text)" ? "var(--muted)" : tone)}
-        </div>
-      </section>`).join("")}</div>`;
+  // Jauge en 10 segments pour les indicateurs sans série temporelle (taux, parts).
+  function miniMeter(value, color) {
+    const lit = value > 0 ? Math.max(1, Math.round(clamp(value, 0, 100) / 10)) : 0;
+    return `<div class="mini meter" style="--c:${color}">${Array.from({ length: 10 }, (_, i) => `<i class="${i < lit ? "" : "z"}${i === lit - 1 ? " last" : ""}" style="height:${i < lit ? 40 + i * 6 : 0}%"></i>`).join("")}</div>`;
   }
 
-  function ring(value, color, center, unit) {
-    const r = 50, C = 2 * Math.PI * r, f = clamp(value / 100, 0, 1);
+  // Cartes d'indicateurs : icône et libellé, valeur, contexte, tendance récente.
+  // Entrée : [libellé, contexte, valeur, teinte, clé de série, icône?, jauge 0..100?]
+  function kpiCards(list, points) {
+    return `<div class="kpis">${list.map(([l, sub, v, tone, key, icon, meter]) => {
+      const c = !tone || tone === "var(--text)" ? "var(--muted)" : tone;
+      return `
+      <section class="kpi" style="--tone:${tone || "var(--text)"}">
+        <div class="kpi-head">${ico(icon || KPI_ICO[key] || "chart", "kpi-ico")}<span class="kpi-lbl">${esc(l)}</span></div>
+        <div class="kpi-body">
+          <div class="kpi-main"><div class="kpi-val num">${esc(v)}</div><div class="kpi-sub">${esc(sub)}</div></div>
+          ${meter != null ? miniMeter(meter, c) : miniBars(points, key, c)}
+        </div>
+      </section>`;
+    }).join("")}</div>`;
+  }
+
+  // Jauge annulaire : couronne fine segmentée à l'extérieur, arc épais hachuré à
+  // l'intérieur, valeur et étiquette en pastille au centre.
+  let ringSeq = 0;
+  function scoreRing({ value, color, center, label, parts, size = "" }) {
+    const id = `hx${++ringSeq}`, cx = 100, cy = 100;
+    const f = clamp(value / 100, 0, 1);
+    const pt = (r, a) => `${(cx + r * Math.cos(a)).toFixed(3)},${(cy + r * Math.sin(a)).toFixed(3)}`;
+    const arc = (r, a0, a1) => `M${pt(r, a0)} A${r},${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${pt(r, a1)}`;
+    const T0 = -Math.PI / 2, TAU = Math.PI * 2;
+    const segs = (parts || [{ v: f, color }, { v: 1 - f, color: "var(--ring-track)" }]).filter((p) => p.v > 0);
+    const tot = sum(segs, (p) => p.v);
+    let outer = "";
+    if (!tot) outer = `<circle cx="${cx}" cy="${cy}" r="93" fill="none" stroke="var(--ring-track)" stroke-width="6"/>`;
+    else if (segs.length === 1) outer = `<circle cx="${cx}" cy="${cy}" r="93" fill="none" stroke="${segs[0].color}" stroke-width="6"/>`;
+    else {
+      const gap = 0.075;
+      let a = T0;
+      segs.forEach((p) => {
+        const span = (p.v / tot) * TAU;
+        if (span - gap > 0.02) outer += `<path d="${arc(93, a + gap / 2, a + span - gap / 2)}" fill="none" stroke="${p.color}" stroke-width="6" stroke-linecap="round"/>`;
+        a += span;
+      });
+    }
+    const R = 66, W = 30;
+    let inner = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="var(--ring-track)" stroke-width="${W}"/>`;
+    if (f >= 0.999) inner += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${color}" stroke-width="${W}"/><circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="url(#${id})" stroke-width="${W}"/>`;
+    else if (f > 0) {
+      const d = arc(R, T0, T0 + Math.max(0.03, f * TAU));
+      inner += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${W}"/><path d="${d}" fill="none" stroke="url(#${id})" stroke-width="${W}"/>`;
+    }
     return `
-      <div class="ring">
-        <svg viewBox="0 0 120 120">
-          <circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--raised)" stroke-width="9"/>
-          ${f > 0 ? `<circle cx="60" cy="60" r="${r}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round"
-            stroke-dasharray="${(C * f).toFixed(2)} ${C.toFixed(2)}"/>` : ""}
+      <div class="sring ${size}" style="--c:${color}">
+        <svg viewBox="0 0 200 200" shape-rendering="geometricPrecision">
+          <defs><pattern id="${id}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2.4" height="7" fill="#fff" fill-opacity="0.22"/></pattern></defs>
+          ${outer}${inner}
         </svg>
-        <div class="ring-center"><div class="ring-val">${esc(center)}</div><div class="ring-unit">${esc(unit)}</div></div>
+        <div class="sring-center"><div class="sring-val num">${esc(center)}</div><div class="sring-pill">${esc(label)}</div></div>
       </div>`;
   }
 
@@ -444,30 +525,6 @@
       });
     });
     return `<div class="radar"><svg viewBox="0 0 300 300">${g}</svg></div>`;
-  }
-
-  function gauge(parts, value, label) {
-    // Demi-cercle segmenté (VST range) ; parts = [{v, color}]
-    const R = 82, cx = 100, cy = 100, total = sum(parts, (p) => p.v);
-    const arc = (a0, a1) => {
-      const p0 = [cx + R * Math.cos(a0), cy + R * Math.sin(a0)], p1 = [cx + R * Math.cos(a1), cy + R * Math.sin(a1)];
-      return `M${p0[0].toFixed(2)},${p0[1].toFixed(2)} A${R},${R} 0 0 1 ${p1[0].toFixed(2)},${p1[1].toFixed(2)}`;
-    };
-    let g = `<path d="${arc(Math.PI, 2 * Math.PI)}" stroke="var(--raised)" stroke-width="14" fill="none" stroke-linecap="butt"/>`;
-    if (total > 0) {
-      let a = Math.PI;
-      const gap = 0.025;
-      parts.forEach((p) => {
-        if (p.v <= 0) return;
-        const span = (p.v / total) * Math.PI;
-        g += `<path d="${arc(a + gap / 2, a + Math.max(gap, span) - gap / 2)}" stroke="${p.color}" stroke-width="14" fill="none"/>`;
-        a += span;
-      });
-    }
-    const na = Math.PI + clamp(value / 100, 0, 1) * Math.PI;
-    g += `<circle cx="${(cx + R * Math.cos(na)).toFixed(2)}" cy="${(cy + R * Math.sin(na)).toFixed(2)}" r="7.5" fill="var(--panel)" stroke="var(--text)" stroke-width="2.5"/>`;
-    return `<div class="gauge"><svg viewBox="0 0 200 110">${g}</svg>
-      <div class="gauge-center"><div class="gauge-val">${Math.round(value)}</div><div class="gauge-lbl">${esc(label)}</div></div></div>`;
   }
 
   /* ── Vue d'ensemble ─────────────────────────────────────── */
@@ -598,16 +655,22 @@
         <section class="panel c5">
           <div class="panel-head"><div><h3 class="panel-title">Taux clés</h3><div class="panel-sub">Depuis le démarrage du moteur</div></div></div>
           <div class="rings">
-            <div class="ring-cell">${ring(blockRate, "var(--block)", fmtPct(blockRate), "bloquées")}<div class="ring-lbl"><b>${fmtNum(t.blocked)}</b> / ${fmtNum(t.requests)} req.</div></div>
-            <div class="ring-cell">${ring(cacheRate, "var(--s2)", fmtPct(cacheRate), "cache DNS")}<div class="ring-lbl"><b>${fmtNum(t.dns_cached)}</b> / ${fmtNum(t.dns_queries)} req.</div></div>
-            <div class="ring-cell">${ring(inspRate, "var(--inspect)", fmtPct(inspRate), "HTTPS inspecté")}<div class="ring-lbl"><b>${fmtNum(inspected)}</b> / ${fmtNum(recent.length)} récentes</div></div>
+            <div class="ring-cell">${scoreRing({ value: blockRate, color: "var(--block)", center: fmtPct(blockRate), label: "Bloquées", size: "sm" })}<div class="ring-lbl"><b>${fmtNum(t.blocked)}</b> / ${fmtNum(t.requests)} req.</div></div>
+            <div class="ring-cell">${scoreRing({ value: cacheRate, color: "var(--s2)", center: fmtPct(cacheRate), label: "Cache DNS", size: "sm" })}<div class="ring-lbl"><b>${fmtNum(t.dns_cached)}</b> / ${fmtNum(t.dns_queries)} req.</div></div>
+            <div class="ring-cell">${scoreRing({ value: inspRate, color: "var(--inspect)", center: fmtPct(inspRate), label: "HTTPS inspecté", size: "sm" })}<div class="ring-lbl"><b>${fmtNum(inspected)}</b> / ${fmtNum(recent.length)} récentes</div></div>
           </div>
         </section>
 
         <section class="panel c3">
           <div class="panel-head"><div><h3 class="panel-title">Gravité</h3><div class="panel-sub">Indice de risque des alertes</div></div>
             <button class="icon-btn sm" data-jump="alerts" title="Alertes">${ico("arrow")}</button></div>
-          ${gauge(SEV.map(([, , c], i) => ({ v: sev[i], color: c })), risk, "indice / 100")}
+          ${scoreRing({
+            value: risk,
+            color: risk >= 75 ? "var(--block)" : risk >= 50 ? "var(--warn)" : risk >= 25 ? "var(--yellow)" : "var(--ok)",
+            center: `${Math.round(risk)}`,
+            label: !t.alerts ? "Aucun risque" : risk >= 75 ? "Risque critique" : risk >= 50 ? "Risque élevé" : risk >= 25 ? "Risque modéré" : "Risque faible",
+            parts: SEV.map(([, , c], i) => ({ v: sev[i], color: c })),
+          })}
           <div class="sev-list" style="margin-top:6px">${SEV.map(([, l, c], i) => `
             <div class="sev" style="--c:${c}"><span class="sev-n">${l}</span>
               <span class="sev-track"><span class="sev-fill" style="width:${(sev[i] / sevMax) * 100}%"></span><span class="sev-mark" style="left:${(sev[i] / sevMax) * 100}%"></span></span>
@@ -683,20 +746,8 @@
   }
 
   /* ── Pages de liste ─────────────────────────────────────── */
-  /* Ligne de 4 indicateurs (icône nue, libellé, valeur), graphique juste en dessous. */
-  function statStrip(cells, chartTitle, chart) {
-    return `
-      <section class="panel flush stat-strip">
-        <div class="stat-top">
-          <div class="stat-cells">${cells.map(([l, v, tone, icon]) => `
-            <div class="stat-cell" style="${tone ? `--tone:${tone}` : ""}">
-              ${icon ? `<span class="stat-ico">${ico(icon)}</span>` : ""}
-              <div class="stat-txt"><div class="stat-l">${esc(l)}</div><div class="stat-v num">${esc(v)}</div></div>
-            </div>`).join("")}</div>
-          <div class="stat-chart-head">${chartTitle}</div>
-        </div>
-        <div class="stat-chart">${chart}</div>
-      </section>`;
+  function chartPanel(head, chart) {
+    return `<section class="panel"><div class="panel-head">${head}</div>${chart}</section>`;
   }
 
   function listToolbar(prefix, q, placeholder, selectHtml, count) {
@@ -728,15 +779,16 @@
     const q = state.trafficFilter.q.toLowerCase(), act = state.trafficFilter.action;
     const rows = all.filter((r) => (act === "all" || r.action === act) && (!q || `${r.client} ${r.host} ${r.path || ""} ${r.user_agent || ""}`.toLowerCase().includes(q))).slice().reverse();
     const https = all.filter((r) => r.scheme === "https").length;
-    const series = (s.series || []).map((p) => ({ ...p, allowed: Math.max(0, p.requests - p.blocked) }));
+    const series = (s.series || []).map((p) => ({ ...p, allowed: Math.max(0, p.requests - p.blocked), bytes: (p.bytes_up || 0) + (p.bytes_down || 0) }));
 
     return `
-      ${statStrip([
-        ["Requêtes", fmtCompact(t.requests), "var(--s1)", "traffic"],
-        ["Bloquées", fmtCompact(t.blocked), t.blocked ? "var(--block)" : "", "shield"],
-        ["HTTPS inspecté", fmtPct(pct(https, all.length)), "var(--inspect)", "lock"],
-        ["Volume relayé", fmtBytes(t.bytes_up + t.bytes_down), "", "download"],
-      ], `<h3 class="panel-title">Requêtes par seconde</h3><div class="legend"><span><i style="background:var(--s1)"></i>Autorisées</span><span><i style="background:var(--block)"></i>Bloquées</span></div>`,
+      ${kpiCards([
+        ["Requêtes", plural(t.active_connections, "connexion active", "connexions actives"), fmtCompact(t.requests), "var(--s1)", "requests", "traffic"],
+        ["Bloquées", `${fmtPct(pct(t.blocked, t.requests))} des requêtes`, fmtCompact(t.blocked), t.blocked ? "var(--block)" : "", "blocked", "shield"],
+        ["HTTPS inspecté", `${fmtNum(https)} sur ${fmtNum(all.length)} récentes`, fmtPct(pct(https, all.length)), "var(--inspect)", null, "lock", pct(https, all.length)],
+        ["Volume relayé", `↑ ${fmtBytes(t.bytes_up)} envoyés`, fmtBytes(t.bytes_up + t.bytes_down), "", "bytes", "download"],
+      ], series)}
+      ${chartPanel(`<div><h3 class="panel-title">Requêtes par seconde</h3><div class="panel-sub">30 dernières secondes</div></div><div class="legend"><span><i style="background:var(--s1)"></i>Autorisées</span><span><i style="background:var(--block)"></i>Bloquées</span></div>`,
         timeChart({
           id: "tr-histo", type: "bars", height: 150, points: series.slice(-30),
           series: [{ key: "allowed", color: "var(--s1)" }, { key: "blocked", color: "var(--block)" }],
@@ -774,12 +826,13 @@
     const avgLat = lat.length ? sum(lat, (r) => r.latency_ms) / lat.length : 0;
 
     return `
-      ${statStrip([
-        ["Requêtes DNS", fmtCompact(t.dns_queries), "var(--s2)", "dns"],
-        ["Bloquées", fmtCompact(t.dns_blocked), t.dns_blocked ? "var(--block)" : "", "shield"],
-        ["Servies du cache", fmtPct(pct(t.dns_cached, t.dns_queries)), "", "refresh"],
-        ["Latence amont moy.", `${Math.round(avgLat)} ms`, "", "clock"],
-      ], `<h3 class="panel-title">Requêtes DNS par seconde</h3>`,
+      ${kpiCards([
+        ["Requêtes DNS", "UDP et TCP", fmtCompact(t.dns_queries), "var(--s2)", "dns", "dns"],
+        ["Bloquées", `${fmtPct(pct(t.dns_blocked, t.dns_queries))} des requêtes`, fmtCompact(t.dns_blocked), t.dns_blocked ? "var(--block)" : "", null, "shield", pct(t.dns_blocked, t.dns_queries)],
+        ["Servies du cache", plural(t.dns_cached, "réponse locale", "réponses locales"), fmtPct(pct(t.dns_cached, t.dns_queries)), "var(--s2)", null, "refresh", pct(t.dns_cached, t.dns_queries)],
+        ["Latence amont", `moyenne sur ${plural(lat.length, "requête", "requêtes")}`, `${Math.round(avgLat)} ms`, "", null, "clock", clamp(avgLat / 2, 0, 100)],
+      ], s.series || [])}
+      ${chartPanel(`<div><h3 class="panel-title">Requêtes DNS par seconde</h3><div class="panel-sub">30 dernières secondes</div></div>`,
         timeChart({
           id: "dns-histo", type: "bars", height: 150, points: (s.series || []).slice(-30),
           series: [{ key: "dns", color: "var(--s2)" }],
@@ -814,8 +867,11 @@
     const kMax = Math.max(1, ...byKind.map(([, v]) => v));
 
     return `
-      ${statStrip(SEV.slice().reverse().map(([, l, c], j) => [l, fmtNum(sev[3 - j]), sev[3 - j] ? c : "", "alert"]),
-        `<h3 class="panel-title">Répartition par type</h3><span class="muted small">${fmtNum(s.totals.alerts)} alertes</span>`,
+      ${kpiCards(SEV.slice().reverse().map(([, l, c], j) => {
+        const v = sev[3 - j], tot = Math.max(1, sum(sev, (x) => x));
+        return [l, v ? `${fmtPct(pct(v, tot))} des alertes` : "aucune alerte", fmtNum(v), v ? c : "", null, "alert", pct(v, tot)];
+      }))}
+      ${chartPanel(`<div><h3 class="panel-title">Répartition par type</h3><div class="panel-sub">${plural(s.totals.alerts, "alerte", "alertes")} depuis le démarrage</div></div>`,
         `<div class="bars" style="gap:9px">${byKind.map(([k, v]) => `
           <div class="bar-row"><span class="bar-name">${esc(kindLabel(k))}</span><span class="bar-val">${fmtNum(v)}</span>
             <span class="bar-track" style="height:6px"><span class="a" style="width:${(v / kMax) * 100}%"></span></span></div>`).join("") || `<div class="loading small" style="padding:20px">Aucune alerte détectée</div>`}</div>`)}
@@ -881,6 +937,18 @@
     if (d.error) return `${bar}<div class="banner err">${ico("alert")}${esc(d.error)}</div>`;
     const tot = d.totals?.totals || d.totals || {};
     const pts = d.series || [];
+    const hp = pts.map((p) => ({ ...p, total: (p.requests || 0) + (p.dns || 0) }));
+    // Fenêtre la plus chargée, environ un quart de la période.
+    const win = Math.max(2, Math.round(hp.length / 4));
+    let peak = [0, Math.min(hp.length - 1, win - 1)], best = -1, acc = 0;
+    hp.forEach((p, i) => {
+      acc += p.total;
+      if (i >= win) acc -= hp[i - win].total;
+      if (i >= win - 1 && acc > best) { best = acc; peak = [i - win + 1, i]; }
+    });
+    // Deux repères : les deux points les plus hauts de la période de pointe.
+    const peakMarks = hp.map((p, i) => [p.total, i]).filter(([, i]) => i >= peak[0] && i <= peak[1])
+      .sort((a, b) => b[0] - a[0]).slice(0, 2).filter(([v]) => v > 0).map(([, i]) => i).sort((a, b) => a - b);
     const long = state.historyRange === "7j" || state.historyRange === "30j";
     const lbl = (p) => {
       const dt = new Date(p.t * 60000);
@@ -897,15 +965,17 @@
       ], pts)}
 
       <section class="panel">
-        <div class="panel-head"><div><h3 class="panel-title">Évolution : <span class="k1">Web</span> <span class="vs">VS</span> <span class="k2">DNS</span></h3>
-          <div class="panel-sub">Agrégation par ${esc(d.stepLabel)}</div></div>
-          <div class="legend"><span><i style="background:var(--s1)"></i>Web</span><span><i style="background:var(--s2)"></i>DNS</span><span style="color:var(--block)"><i class="dash"></i>Bloquées</span></div></div>
+        <div class="panel-head"><div><h3 class="panel-title">Évolution du trafic</h3>
+          <div class="panel-sub">Agrégation par ${esc(d.stepLabel)} · période la plus chargée en orange</div></div>
+          <div class="legend"><span><i style="background:var(--s1)"></i>Web</span><span><i style="background:color-mix(in srgb, var(--s1) 45%, transparent)"></i>Web + DNS</span><span><i style="background:var(--focus)"></i>Pointe</span></div></div>
         ${timeChart({
-          id: "hist", points: pts, height: 280,
+          id: "hist", points: hp, height: 300,
+          focus: hp.length >= 8 ? {
+            barKey: "total", barColor: "var(--s1)", range: peak, marks: peakMarks,
+            label: (p) => `<b>Web : ${fmtCompact(p.requests)}</b><span>Total : ${fmtCompact(p.total)}</span>`,
+          } : null,
           series: [
-            { key: "dns", color: "var(--s2)", fillOpacity: 0.2 },
-            { key: "requests", color: "var(--s1)", fillOpacity: 0.32, width: 2 },
-            { key: "blocked", color: "var(--s3)", fill: false, dash: true, width: 1.4 },
+            { key: "requests", color: "var(--s1)", fillOpacity: 0.55, width: 2 },
           ],
           xLabel: lbl,
           tip: (p, i, all) => {
@@ -1319,9 +1389,8 @@
     $("engine-alerts-n").classList.toggle("hidden", n === 0);
     if (st?.version) $("side-version").textContent = `Proxy · DNS · v${st.version}`;
     if (st?.version) $("crumb-ver").textContent = st.version;
-    $("status-dot").className = `dot ${!state.online ? "danger" : state.paused ? "warn" : "ok pulse"}`;
     $("status-label").textContent = !state.online ? "Hors ligne" : state.paused ? "En pause" : "En direct";
-    const box = $("status-dot").closest(".engine-box");
+    const box = $("engine-box");
     box.classList.toggle("paused", state.online && state.paused);
     box.classList.toggle("offline", !state.online);
   }
