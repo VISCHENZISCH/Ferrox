@@ -283,11 +283,14 @@ code, pre, kbd, .mono, textarea.code {
   color: #fff;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  text-align: center;
   gap: 4px;
 }
-.engine-name { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 255, 255, 0.86); }
-.engine-clock { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; font-variant-numeric: tabular-nums; margin-top: 4px; }
-.engine-sub { font-size: 12px; color: rgba(255, 255, 255, 0.7); font-variant-numeric: tabular-nums; }
+.engine-name { font-family: "Unbounded", "Figtree", sans-serif; font-size: 11px; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; color: rgba(255, 255, 255, 0.82); padding-left: 0.2em; }
+.engine-clock { font-family: "Unbounded", "Figtree", sans-serif; font-size: 25px; font-weight: 600; letter-spacing: 0; line-height: 1.2; margin-top: 6px; white-space: nowrap; }
+.engine-clock i { display: inline-block; width: 0.74em; text-align: center; font-style: normal; }
+.engine-sub { font-size: 12px; color: rgba(255, 255, 255, 0.72); font-variant-numeric: tabular-nums; }
 .engine-actions { display: flex; justify-content: center; gap: 10px; margin-top: 10px; }
 .engine-btn {
   position: relative;
@@ -551,7 +554,7 @@ code, pre, kbd, .mono, textarea.code {
 .kpi-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .kpi-ico { width: 18px; height: 18px; color: var(--tone, var(--muted)); flex-shrink: 0; }
 .kpi-lbl { font-size: 14.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kpi-body { display: flex; align-items: flex-end; gap: 14px; min-width: 0; }
+.kpi-body { display: flex; align-items: flex-end; gap: 14px; min-width: 0; overflow: hidden; }
 .kpi-main { min-width: 0; flex: 0 1 auto; }
 .kpi-val {
   font-size: 30px;
@@ -565,7 +568,7 @@ code, pre, kbd, .mono, textarea.code {
 .kpi-sub { margin-top: 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Mini-histogramme : barres pleines, arrondies, alignées sur les pixels */
-.mini { flex: 1 1 0; min-width: 96px; max-width: 220px; margin-left: auto; height: 46px; display: flex; align-items: flex-end; gap: 4px; }
+.mini { flex: 1 1 0; min-width: 72px; max-width: 220px; margin-left: auto; height: 46px; display: flex; align-items: flex-end; gap: 4px; }
 .mini i {
   flex: 1 1 0;
   min-width: 8px;
@@ -578,15 +581,15 @@ code, pre, kbd, .mono, textarea.code {
 .mini i.z { height: 2px !important; background: var(--line-strong); border-radius: 1px; }
 
 /* Anneaux */
-.rings { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: center; }
+.rings { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; align-items: center; padding: 0 4px; }
 .ring-cell { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 4px 0; }
-.sring { position: relative; width: 100%; max-width: 210px; aspect-ratio: 1; margin: 0 auto; }
-.sring.sm { width: 132px; }
+.sring { position: relative; width: 100%; max-width: 236px; aspect-ratio: 1; margin: 0 auto; }
+.sring.sm { width: min(100%, 140px); }
 .sring svg { display: block; width: 100%; height: 100%; }
 .sring svg path, .sring svg circle { transition: d 0.5s cubic-bezier(0.2, 0.7, 0.2, 1); }
 .sring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
 .sring-val { font-size: 34px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; color: var(--text); }
-.sring.sm .sring-val { font-size: 21px; }
+.sring.sm .sring-val { font-size: 24px; }
 .sring-pill {
   padding: 3px 8px; border-radius: 6px; white-space: nowrap;
   font-size: 12px; font-weight: 600; line-height: 1.25;
@@ -594,7 +597,7 @@ code, pre, kbd, .mono, textarea.code {
   background: color-mix(in srgb, var(--c) 13%, transparent);
   border: 1px solid color-mix(in srgb, var(--c) 32%, transparent);
 }
-.sring.sm .sring-pill { font-size: 10.5px; padding: 2px 6px; }
+.ring-cell > .sring-pill { margin-top: -2px; }
 .ring-lbl { font-size: 13px; color: var(--muted); text-align: center; }
 .ring-lbl b { color: var(--text); font-weight: 600; }
 

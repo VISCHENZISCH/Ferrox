@@ -481,7 +481,7 @@
         a += span;
       });
     }
-    const R = 66, W = 30;
+    const R = 70, W = 22;
     let inner = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="var(--ring-track)" stroke-width="${W}"/>`;
     if (f >= 0.999) inner += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${color}" stroke-width="${W}"/><circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="url(#${id})" stroke-width="${W}"/>`;
     else if (f > 0) {
@@ -494,8 +494,8 @@
           <defs><pattern id="${id}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2.4" height="7" fill="#fff" fill-opacity="0.22"/></pattern></defs>
           ${outer}${inner}
         </svg>
-        <div class="sring-center"><div class="sring-val num">${esc(center)}</div><div class="sring-pill">${esc(label)}</div></div>
-      </div>`;
+        <div class="sring-center"><div class="sring-val num">${esc(center)}</div>${size ? "" : `<div class="sring-pill">${esc(label)}</div>`}</div>
+      </div>${size ? `<div class="sring-pill" style="--c:${color}">${esc(label)}</div>` : ""}`;
   }
 
   function radar(axes, layers) {
@@ -693,7 +693,7 @@
 
       <div class="grid">
         <section class="panel flush c7">
-          <div class="panel-head"><div><h3 class="panel-title">Domaines les plus demandés</h3><div class="panel-sub">${fmtNum((s.top_domains || []).length)} domaines suivis</div></div>
+          <div class="panel-head"><div><h3 class="panel-title">Domaines les plus demandés</h3><div class="panel-sub">${plural((s.top_domains || []).length, "domaine suivi", "domaines suivis")}</div></div>
             <button class="btn btn-sm btn-ghost" data-jump="traffic">Tout le trafic ${ico("arrow", "ico-sm")}</button></div>
           <table class="mini-table">
             <thead><tr><th>Domaine</th><th class="r">Requêtes</th><th class="r">Bloquées</th><th class="r">Volume</th><th class="r">Clients</th><th style="width:26%">Part</th></tr></thead>
@@ -721,7 +721,7 @@
               { key: "bytes_down", label: "Reçus", color: "var(--s1)" },
               { key: "bytes_up", label: "Envoyés", color: "var(--s2)" },
             ],
-            yFmt: (v) => fmtBytes(v).replace(" ", ""),
+            yFmt: (v) => (v ? fmtBytes(v) : "0"),
             xLabel: (p) => hhmmss(p.t),
             tip: (p) => tipHtml(hhmmss(p.t), `${fmtBytes(p.bytes)}/s`, [
               ["var(--s1)", "Reçus", fmtBytes(p.bytes_down)],
@@ -830,7 +830,7 @@
         ["Requêtes DNS", "UDP et TCP", fmtCompact(t.dns_queries), "var(--s2)", "dns", "dns"],
         ["Bloquées", `${fmtPct(pct(t.dns_blocked, t.dns_queries))} des requêtes`, fmtCompact(t.dns_blocked), t.dns_blocked ? "var(--block)" : "", null, "shield", pct(t.dns_blocked, t.dns_queries)],
         ["Servies du cache", plural(t.dns_cached, "réponse locale", "réponses locales"), fmtPct(pct(t.dns_cached, t.dns_queries)), "var(--s2)", null, "refresh", pct(t.dns_cached, t.dns_queries)],
-        ["Latence amont", `moyenne sur ${plural(lat.length, "requête", "requêtes")}`, `${Math.round(avgLat)} ms`, "", null, "clock", clamp(avgLat / 2, 0, 100)],
+        ["Latence amont", "moyenne hors cache", `${Math.round(avgLat)} ms`, "", null, "clock", clamp(avgLat / 2, 0, 100)],
       ], s.series || [])}
       ${chartPanel(`<div><h3 class="panel-title">Requêtes DNS par seconde</h3><div class="panel-sub">30 dernières secondes</div></div>`,
         timeChart({
@@ -1378,7 +1378,8 @@
   function updateChrome() {
     const s = state.snapshot, st = state.status;
     if (!s) return;
-    $("uptime-pill").textContent = fmtClock(s.uptime_s);
+    // Chiffres en cases de largeur fixe : le chrono ne bouge pas d'une seconde à l'autre.
+    $("uptime-pill").innerHTML = fmtClock(s.uptime_s).replace(/\d/g, (d) => `<i>${d}</i>`);
     const n = s.totals.alerts;
     $("nav-alerts").textContent = n > 999 ? "999+" : n;
     $("nav-alerts").classList.toggle("hidden", n === 0);
