@@ -24,6 +24,9 @@ icons! {
     Close => "close", Export => "export", Search => "search", Up => "up", Down => "down",
     Lock => "lock", Check => "check", Host => "host", Pulse => "pulse", Globe => "globe",
     List => "list", Arrow => "arrow", Sort => "sort", Clock => "clock", Dots => "dots",
+    Shield => "shield", History => "history", Rules => "rules", Download => "download",
+    External => "external", Server => "server", Key => "key", Chart => "chart", File => "file",
+    Info => "info", Sliders => "sliders",
 }
 
 /// Icône teintée à la couleur demandée.

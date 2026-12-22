@@ -170,7 +170,7 @@ fn proxy_forwards_and_blocks() {
 
     let r = get(proxy, "http://www.blocked.test/", "");
     assert_eq!(status(&r), 403, "{r}");
-    assert!(r.contains("Bloqué par Ferrox"));
+    assert!(r.contains("Accès bloqué · Ferrox"));
 }
 
 #[test]

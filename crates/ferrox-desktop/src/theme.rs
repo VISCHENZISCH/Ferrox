@@ -1,8 +1,14 @@
-//! Identité visuelle Ferrox, palette « Nocturne » : surfaces neutres (blanc, ou noirs et gris
-//! sans teinte en sombre), violet #7C3AED pour les actions et l'élément actif. Les couleurs
-//! d'état ne se confondent jamais avec la marque : vert autorisé, rouge bloqué, cyan inspecté
-//! (interception TLS), gris tunnel ; gravité gris, orange, rouge, magenta.
-//! Une seule famille (IBM Plex Sans) et une échelle fixe (`size`).
+//! Identité visuelle Ferrox, palette « Nocturne ».
+//!
+//! Principes (repris des consoles de référence : Linear, Vercel, Datadog, Grafana) :
+//! - les zones se distinguent par des filets fins, pas par des aplats de couleur ;
+//! - surfaces étagées en sombre : plus clair = plus proche (fond, panneau, survol, relief) ;
+//! - le violet ne marque que l'élément actif et l'action principale (moins de 5 % de l'écran) ;
+//! - les couleurs d'état ne se confondent jamais avec la marque, et sont toujours doublées
+//!   d'un libellé ou d'une icône : vert autorisé, rouge bloqué, cyan inspecté, gris tunnel ;
+//!   gravité gris, orange, rouge, magenta ;
+//! - une seule famille (IBM Plex Sans), une échelle dense (`size`), trois rayons
+//!   hiérarchisés (panneau, contrôle, puce).
 
 use ferrox_core::event::Severity;
 use iced::font::Weight;
@@ -26,31 +32,33 @@ pub const UI_STRONG: Font = Font {
 };
 /// Données (domaines, adresses, chiffres) : même famille, pour une interface homogène.
 pub const MONO: Font = UI;
-/// Extraits de commandes uniquement.
+/// Extraits de commandes et de configuration uniquement.
 pub const CODE: Font = Font::with_name("JetBrains Mono");
 
 /// Échelle typographique : toute taille de texte de l'interface vient d'ici.
 pub mod size {
-    /// Chiffres clés et titre de page.
-    pub const DISPLAY: u16 = 28;
-    /// Titres de section.
-    pub const TITLE: u16 = 20;
-    /// Titres de cartes, marque.
-    pub const HEADING: u16 = 16;
-    /// Navigation, boutons, champs, valeurs.
-    pub const BODY: u16 = 14;
-    /// Descriptions, aides, sous-titres.
-    pub const SMALL: u16 = 13;
-    /// Libellés, puces, en-têtes de colonnes.
-    pub const CAPTION: u16 = 12;
+    /// Chiffres clés.
+    pub const DISPLAY: u16 = 26;
+    /// Titre de page.
+    pub const TITLE: u16 = 17;
+    /// Titres de panneaux.
+    pub const HEADING: u16 = 14;
+    /// Navigation, boutons, champs, cellules.
+    pub const BODY: u16 = 13;
+    /// Descriptions, aides.
+    pub const SMALL: u16 = 12;
+    /// Libellés, en-têtes de colonnes, puces.
+    pub const CAPTION: u16 = 11;
     /// Axes des graphiques.
-    pub const MICRO: f32 = 11.0;
+    pub const MICRO: f32 = 10.5;
 }
 
-/// Rayon des cartes et panneaux.
-pub const RADIUS: f32 = 16.0;
-/// Rayon des contrôles (boutons, champs, puces).
-pub const RADIUS_SM: f32 = 10.0;
+/// Rayon des panneaux.
+pub const RADIUS: f32 = 10.0;
+/// Rayon des contrôles (boutons, champs).
+pub const RADIUS_SM: f32 = 7.0;
+/// Rayon des puces et badges.
+pub const RADIUS_XS: f32 = 5.0;
 
 const fn hex(v: u32) -> Color {
     Color {
@@ -88,14 +96,13 @@ pub fn hex_str(c: Color) -> String {
 #[derive(Clone, Copy, Debug)]
 pub struct Pal {
     pub dark: bool,
-    /// Fond général.
+    /// Fond général (et barre latérale).
     pub bg: Color,
-    pub sidebar: Color,
-    /// Bandeau supérieur (teinté de jaune).
-    pub hero: Color,
-    /// Cartes.
+    /// Panneaux.
     pub surface: Color,
-    /// Survol, élément actif, puces.
+    /// Survol d'une ligne ou d'un élément.
+    pub hover: Color,
+    /// Relief : champs, pistes, puces.
     pub raised: Color,
     pub line: Color,
     pub line_strong: Color,
@@ -104,24 +111,20 @@ pub struct Pal {
     pub faint: Color,
     /// Couleur principale : violet (boutons, élément actif).
     pub accent: Color,
-    /// Survol et appui des boutons principaux.
     pub accent_hover: Color,
-    /// Texte posé sur la couleur principale.
     pub on_accent: Color,
     /// Violet lisible en texte ou en icône sur le fond du thème.
     pub accent_ink: Color,
-    /// Fond teinté (élément actif, puces).
+    /// Fond teinté (élément actif, sélection).
     pub accent_soft: Color,
     /// Série principale des graphiques.
     pub series: Color,
     /// Trafic déchiffré par l'interception TLS.
     pub inspect: Color,
-    /// Gravité moyenne (orange).
     pub medium: Color,
-    /// Neutre fort (notifications, infobulles).
+    /// Neutre fort (infobulles, notifications).
     pub ink: Color,
     pub on_ink: Color,
-    /// Séries de données secondaires (gris).
     pub steel: Color,
     pub ok: Color,
     pub warn: Color,
@@ -132,16 +135,15 @@ pub struct Pal {
 impl Pal {
     pub const LIGHT: Pal = Pal {
         dark: false,
-        bg: hex(0xFAFAFA),
-        sidebar: hex(0xFFFFFF),
-        hero: hex(0xFFFFFF),
+        bg: hex(0xF7F7F8),
         surface: hex(0xFFFFFF),
-        raised: hex(0xF4F4F5),
-        line: hex(0xEBEBEB),
-        line_strong: hex(0xD9D9D9),
-        text: hex(0x1A1A1A),
-        muted: hex(0x6E6E6E),
-        faint: hex(0xA3A3A3),
+        hover: hex(0xF4F4F5),
+        raised: hex(0xEFEFF1),
+        line: hex(0xE7E7EA),
+        line_strong: hex(0xD4D4D8),
+        text: hex(0x18181B),
+        muted: hex(0x63636B),
+        faint: hex(0x9A9AA2),
         accent: hex(0x7C3AED),
         accent_hover: hex(0x6D28D9),
         on_accent: hex(0xFFFFFF),
@@ -150,9 +152,9 @@ impl Pal {
         series: hex(0x7C3AED),
         inspect: hex(0x0E7490),
         medium: hex(0xB45309),
-        ink: hex(0x1A1A1A),
+        ink: hex(0x18181B),
         on_ink: hex(0xFFFFFF),
-        steel: hex(0xBDBDBD),
+        steel: hex(0xC4C4CC),
         ok: hex(0x0A8754),
         warn: hex(0xB45309),
         danger: hex(0xCF304A),
@@ -162,30 +164,29 @@ impl Pal {
     pub const DARK: Pal = Pal {
         dark: true,
         bg: hex(0x0D0D0D),
-        sidebar: hex(0x121212),
-        hero: hex(0x121212),
-        surface: hex(0x181818),
-        raised: hex(0x222222),
-        line: hex(0x262626),
-        line_strong: hex(0x363636),
-        text: hex(0xEAEAEA),
-        muted: hex(0x8F8F8F),
-        faint: hex(0x5E5E5E),
+        surface: hex(0x141414),
+        hover: hex(0x1B1B1B),
+        raised: hex(0x202020),
+        line: hex(0x252525),
+        line_strong: hex(0x333333),
+        text: hex(0xEDEDED),
+        muted: hex(0xA0A0A0),
+        faint: hex(0x6B6B6B),
         accent: hex(0x7C3AED),
         accent_hover: hex(0x6D28D9),
         on_accent: hex(0xFFFFFF),
         accent_ink: hex(0xA78BFA),
-        accent_soft: hex(0x241A38),
+        accent_soft: hex(0x221933),
         series: hex(0xA78BFA),
         inspect: hex(0x22D3EE),
         medium: hex(0xFF8A3D),
-        ink: hex(0xEAEAEA),
-        on_ink: hex(0x121212),
-        steel: hex(0x4A4A4A),
-        ok: hex(0x2EBD85),
+        ink: hex(0xEDEDED),
+        on_ink: hex(0x111111),
+        steel: hex(0x474747),
+        ok: hex(0x34C38F),
         warn: hex(0xFF8A3D),
-        danger: hex(0xF6465D),
-        crit: hex(0xFF4FB8),
+        danger: hex(0xF0566B),
+        crit: hex(0xFF5CC0),
     };
 
     pub fn get(dark: bool) -> Pal {
@@ -199,7 +200,7 @@ impl Pal {
     /// Couleur par gravité : gris, orange, rouge, magenta.
     pub fn severity(&self, s: Severity) -> Color {
         match s {
-            Severity::Low => self.faint,
+            Severity::Low => self.muted,
             Severity::Medium => self.medium,
             Severity::High => self.danger,
             Severity::Critical => self.crit,
@@ -243,30 +244,7 @@ pub fn page_bg(p: Pal) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-pub fn sidebar(p: Pal) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(p.sidebar.into()),
-        text_color: Some(p.text),
-        ..Default::default()
-    }
-}
-
-pub fn hero(p: Pal) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(p.hero.into()),
-        text_color: Some(p.text),
-        ..Default::default()
-    }
-}
-
-/// Filet de séparation sous le bandeau et à droite de la barre latérale.
-pub fn rule(p: Pal) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(p.line.into()),
-        ..Default::default()
-    }
-}
-
+/// Panneau : surface à peine plus claire que le fond, filet fin.
 pub fn card(p: Pal) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.surface.into()),
@@ -276,29 +254,19 @@ pub fn card(p: Pal) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// Carte mise en avant, en couleur principale.
-pub fn card_inverted(p: Pal) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(p.accent.into()),
-        border: border(p.accent, 1.0, RADIUS),
-        text_color: Some(p.on_accent),
-        ..Default::default()
-    }
-}
-
-/// Carte grisée (éléments lus, colonnes secondaires).
-pub fn card_soft(p: Pal) -> impl Fn(&Theme) -> container::Style {
+pub fn raised(p: Pal) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.raised.into()),
-        border: border(p.raised, 1.0, RADIUS),
+        border: border(p.line, 1.0, RADIUS_SM),
         text_color: Some(p.text),
         ..Default::default()
     }
 }
 
-pub fn raised(p: Pal) -> impl Fn(&Theme) -> container::Style {
+/// Bloc de code (commandes, extraits de configuration).
+pub fn code_block(p: Pal) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
-        background: Some(p.raised.into()),
+        background: Some(p.bg.into()),
         border: border(p.line, 1.0, RADIUS_SM),
         text_color: Some(p.text),
         ..Default::default()
@@ -317,25 +285,45 @@ pub fn fill_round(color: Color, radius: f32) -> impl Fn(&Theme) -> container::St
     }
 }
 
-pub fn chip(color: Color, p: Pal) -> impl Fn(&Theme) -> container::Style {
+/// Puce teintée d'une couleur d'état (fond à 12 %).
+pub fn tint(color: Color, p: Pal) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
-        background: Some(p.raised.into()),
-        border: border(Color::TRANSPARENT, 0.0, RADIUS_SM),
+        background: Some(alpha(color, if p.dark { 0.13 } else { 0.09 }).into()),
+        border: border(Color::TRANSPARENT, 0.0, RADIUS_XS),
         text_color: Some(color),
         ..Default::default()
     }
 }
 
-pub fn toast(p: Pal, _color: Color) -> impl Fn(&Theme) -> container::Style {
+/// Puce neutre à contour.
+pub fn chip(color: Color, p: Pal) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(p.raised.into()),
+        border: border(Color::TRANSPARENT, 0.0, RADIUS_XS),
+        text_color: Some(color),
+        ..Default::default()
+    }
+}
+
+pub fn toast(p: Pal) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(p.surface.into()),
+        border: border(p.line_strong, 1.0, RADIUS),
+        text_color: Some(p.text),
+        shadow: Shadow {
+            color: alpha(Color::BLACK, if p.dark { 0.55 } else { 0.14 }),
+            offset: Vector::new(0.0, 10.0),
+            blur_radius: 30.0,
+        },
+    }
+}
+
+pub fn tooltip_box(p: Pal) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.ink.into()),
-        border: border(p.ink, 1.0, RADIUS),
+        border: border(p.ink, 1.0, RADIUS_SM),
         text_color: Some(p.on_ink),
-        shadow: Shadow {
-            color: alpha(Color::BLACK, if p.dark { 0.5 } else { 0.18 }),
-            offset: Vector::new(0.0, 8.0),
-            blur_radius: 24.0,
-        },
+        ..Default::default()
     }
 }
 
@@ -358,13 +346,13 @@ pub fn btn_primary(p: Pal) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
+/// Bouton secondaire : contour fin, fond du panneau.
 pub fn btn_ghost(p: Pal) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, s| {
-        // Bouton secondaire : fond gris plein, sans contour.
-        let bg = match s {
-            button::Status::Hovered => p.line_strong,
-            button::Status::Pressed => p.line,
-            _ => p.raised,
+        let (bg, bd) = match s {
+            button::Status::Hovered => (p.hover, p.line_strong),
+            button::Status::Pressed => (p.raised, p.line_strong),
+            _ => (p.surface, p.line_strong),
         };
         button::Style {
             background: Some(Background::Color(bg)),
@@ -373,19 +361,17 @@ pub fn btn_ghost(p: Pal) -> impl Fn(&Theme, button::Status) -> button::Style {
             } else {
                 p.text
             },
-            border: border(Color::TRANSPARENT, 0.0, RADIUS_SM),
+            border: border(bd, 1.0, RADIUS_SM),
             shadow: Shadow::default(),
         }
     }
 }
 
-/// Bouton texte sans cadre (barre supérieure).
+/// Bouton texte sans cadre.
 pub fn btn_text(p: Pal) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, s| button::Style {
         background: match s {
-            button::Status::Hovered | button::Status::Pressed => {
-                Some(alpha(p.text, if p.dark { 0.08 } else { 0.05 }).into())
-            }
+            button::Status::Hovered | button::Status::Pressed => Some(p.hover.into()),
             _ => None,
         },
         text_color: p.text,
@@ -398,13 +384,13 @@ pub fn btn_danger(p: Pal) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, s| {
         let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
         button::Style {
-            background: if hovered {
-                Some(alpha(p.danger, 0.1).into())
+            background: Some(if hovered {
+                alpha(p.danger, 0.12).into()
             } else {
-                None
-            },
+                p.surface.into()
+            }),
             text_color: p.danger,
-            border: border(alpha(p.danger, 0.45), 1.0, RADIUS_SM),
+            border: border(alpha(p.danger, 0.5), 1.0, RADIUS_SM),
             shadow: Shadow::default(),
         }
     }
@@ -423,6 +409,7 @@ pub fn btn_icon(p: Pal) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
+/// Élément de navigation : fond relevé et filet discret pour la page active.
 pub fn btn_nav(p: Pal, active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, s| {
         let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
@@ -430,12 +417,31 @@ pub fn btn_nav(p: Pal, active: bool) -> impl Fn(&Theme, button::Status) -> butto
             background: if active {
                 Some(p.raised.into())
             } else if hovered {
-                Some(alpha(p.raised, 0.5).into())
+                Some(p.hover.into())
             } else {
                 None
             },
             text_color: p.text,
             border: border(Color::TRANSPARENT, 0.0, RADIUS_SM),
+            shadow: Shadow::default(),
+        }
+    }
+}
+
+/// Ligne cliquable (liste d'alertes, de règles).
+pub fn btn_row(p: Pal, selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, s| {
+        let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: if selected {
+                Some(p.accent_soft.into())
+            } else if hovered {
+                Some(p.hover.into())
+            } else {
+                None
+            },
+            text_color: p.text,
+            border: border(Color::TRANSPARENT, 0.0, 0.0),
             shadow: Shadow::default(),
         }
     }
@@ -454,39 +460,24 @@ pub fn btn_seg(p: Pal, active: bool) -> impl Fn(&Theme, button::Status) -> butto
             },
             text_color: if active { p.text } else { p.muted },
             border: border(
-                if active { p.line } else { Color::TRANSPARENT },
+                if active {
+                    p.line_strong
+                } else {
+                    Color::TRANSPARENT
+                },
                 1.0,
-                RADIUS_SM - 1.0,
+                RADIUS_SM - 2.0,
             ),
             shadow: Shadow::default(),
         }
     }
 }
 
-/// Tuile d'icône de la navigation : violet plein pour la page active, invisible sinon.
-pub fn icon_tile(p: Pal, active: bool) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: active.then(|| p.accent.into()),
-        border: border(Color::TRANSPARENT, 0.0, 8.0),
-        ..Default::default()
-    }
-}
-
-/// Puce teintée de la couleur principale (compteurs, badges).
-pub fn accent_chip(p: Pal) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(p.accent_soft.into()),
-        border: border(Color::TRANSPARENT, 0.0, RADIUS_SM),
-        text_color: Some(p.text),
-        ..Default::default()
-    }
-}
-
-/// Fond des contrôles segmentés.
+/// Fond des contrôles segmentés et des boîtes de recherche.
 pub fn seg_track(p: Pal) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.raised.into()),
-        border: border(Color::TRANSPARENT, 0.0, RADIUS_SM),
+        border: border(p.line, 1.0, RADIUS_SM),
         ..Default::default()
     }
 }
@@ -495,12 +486,12 @@ pub fn seg_track(p: Pal) -> impl Fn(&Theme) -> container::Style {
 
 pub fn input(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |_, s| {
-        // Champ épuré : fond plein discret, filet neutre au survol, violet au focus.
+        // Champ net : fond creusé, filet neutre, violet au focus.
         let (bd, bg) = match s {
-            text_input::Status::Focused => (p.accent, p.surface),
-            text_input::Status::Hovered => (p.line_strong, p.raised),
-            text_input::Status::Disabled => (Color::TRANSPARENT, alpha(p.raised, 0.5)),
-            _ => (Color::TRANSPARENT, p.raised),
+            text_input::Status::Focused => (p.accent, p.bg),
+            text_input::Status::Hovered => (p.line_strong, p.bg),
+            text_input::Status::Disabled => (p.line, p.raised),
+            _ => (p.line, p.bg),
         };
         text_input::Style {
             background: Background::Color(bg),
@@ -513,13 +504,13 @@ pub fn input(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input::Style
     }
 }
 
-/// Champ sans cadre (recherche intégrée à la barre supérieure).
+/// Champ sans cadre (intégré à une boîte de recherche).
 pub fn input_bare(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |_, _| text_input::Style {
         background: Background::Color(Color::TRANSPARENT),
         border: border(Color::TRANSPARENT, 0.0, 0.0),
         icon: p.muted,
-        placeholder: p.muted,
+        placeholder: p.faint,
         value: p.text,
         selection: alpha(p.accent, 0.35),
     }
@@ -543,24 +534,32 @@ pub fn toggle(p: Pal) -> impl Fn(&Theme, toggler::Status) -> toggler::Style {
     }
 }
 
-/// Barres de défilement masquées : le défilement reste actif (molette, pavé).
-pub fn hidden_bar() -> scrollable::Direction {
+/// Barre de défilement fine, visible au survol seulement.
+pub fn thin_bar() -> scrollable::Direction {
     scrollable::Direction::Vertical(
         scrollable::Scrollbar::new()
-            .width(0)
-            .scroller_width(0)
-            .margin(0),
+            .width(6)
+            .scroller_width(6)
+            .margin(2),
     )
 }
 
-pub fn scroll(_p: Pal) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style {
-    move |_, _| {
+pub fn scroll(p: Pal) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style {
+    move |_, s| {
+        let visible = matches!(
+            s,
+            scrollable::Status::Hovered { .. } | scrollable::Status::Dragged { .. }
+        );
         let rail = scrollable::Rail {
             background: None,
             border: Border::default(),
             scroller: scrollable::Scroller {
-                color: Color::TRANSPARENT,
-                border: Border::default(),
+                color: if visible {
+                    p.line_strong
+                } else {
+                    Color::TRANSPARENT
+                },
+                border: border(Color::TRANSPARENT, 0.0, 3.0),
             },
         };
         scrollable::Style {

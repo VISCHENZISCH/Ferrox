@@ -1,139 +1,178 @@
-//! Structure générale : barre latérale, bandeau supérieur, pages, notification.
+//! Structure générale : barre latérale, barre supérieure, pages, notification.
 
 pub mod alerts;
 pub mod chart;
 pub mod filter;
+pub mod history;
 pub mod overview;
+pub mod rules;
 pub mod settings;
 pub mod traffic;
 pub mod widgets;
 
-use crate::app::{App, Message, Page};
+use crate::app::{App, Message, Page, ToastKind};
 use crate::icons::{icon, Ico};
-use crate::theme::{self, size, Pal, UI_BOLD, UI_HEAVY, UI_STRONG};
+use crate::theme::{self, size, Pal, UI_BOLD, UI_HEAVY};
 use iced::widget::{
-    button, column, container, horizontal_space, row, stack, svg, text, vertical_space, Space,
+    button, column, container, horizontal_space, row, stack, svg, text, tooltip, vertical_space,
+    Space,
 };
 use iced::{Alignment, Length, Padding};
-use widgets::{btn, El, Kind};
+use widgets::{btn, divider, dot, vdivider, El, Kind};
 
-/// Hauteur commune de la barre supérieure et de l'en-tête de la barre latérale.
-pub const BAR_H: f32 = 76.0;
+/// Hauteur de la barre supérieure et de l'en-tête de la barre latérale.
+pub const BAR_H: f32 = 52.0;
 /// Marge extérieure du contenu.
-pub const EDGE: u16 = 32;
+pub const EDGE: u16 = 20;
+/// Largeur de la barre latérale.
+const SIDEBAR_W: f32 = 232.0;
 
-const NAV: [(Page, Ico, &str); 6] = [
-    (Page::Overview, Ico::Overview, "Vue d'ensemble"),
-    (Page::Traffic, Ico::Traffic, "Trafic web"),
-    (Page::Dns, Ico::Dns, "DNS"),
-    (Page::Alerts, Ico::Alert, "Alertes"),
-    (Page::Filter, Ico::Filter, "Filtrage"),
-    (Page::Settings, Ico::Settings, "Paramètres"),
+struct NavItem {
+    page: Page,
+    ico: Ico,
+    label: &'static str,
+}
+
+const GROUPS: [(&str, &[NavItem]); 3] = [
+    (
+        "Surveillance",
+        &[
+            NavItem {
+                page: Page::Overview,
+                ico: Ico::Overview,
+                label: "Vue d'ensemble",
+            },
+            NavItem {
+                page: Page::Traffic,
+                ico: Ico::Traffic,
+                label: "Trafic web",
+            },
+            NavItem {
+                page: Page::Dns,
+                ico: Ico::Dns,
+                label: "DNS",
+            },
+            NavItem {
+                page: Page::Alerts,
+                ico: Ico::Alert,
+                label: "Alertes",
+            },
+        ],
+    ),
+    (
+        "Analyse",
+        &[
+            NavItem {
+                page: Page::History,
+                ico: Ico::History,
+                label: "Historique",
+            },
+            NavItem {
+                page: Page::Rules,
+                ico: Ico::Rules,
+                label: "Règles",
+            },
+        ],
+    ),
+    (
+        "Configuration",
+        &[
+            NavItem {
+                page: Page::Filter,
+                ico: Ico::Filter,
+                label: "Filtrage",
+            },
+            NavItem {
+                page: Page::Settings,
+                ico: Ico::Settings,
+                label: "Paramètres",
+            },
+        ],
+    ),
 ];
+
+fn page_title(page: Page) -> (&'static str, &'static str) {
+    match page {
+        Page::Overview => ("Vue d'ensemble", "Ce qui traverse le réseau, en direct"),
+        Page::Traffic => ("Trafic web", "Requêtes HTTP et HTTPS vues par le proxy"),
+        Page::Dns => ("DNS", "Requêtes de noms reçues par le résolveur"),
+        Page::Alerts => ("Alertes", "Comportements suspects détectés"),
+        Page::History => ("Historique", "Activité et alertes conservées sur disque"),
+        Page::Rules => ("Règles", "Détections personnalisées décrites en TOML"),
+        Page::Filter => (
+            "Filtrage",
+            "Listes, catégories, exceptions et types de fichiers",
+        ),
+        Page::Settings => ("Paramètres", "Écoute, interception, journaux et API"),
+    }
+}
 
 pub fn view(app: &App) -> El<'_> {
     let p = app.pal();
-
-    // Bandeau supérieur : barre d'outils + en-tête propre à la page.
-    let header: El = match app.page {
-        Page::Overview => overview::hero(app, p),
-        _ => {
-            let (title, subtitle) = match app.page {
-                Page::Traffic => ("Trafic web", "Requêtes HTTP et HTTPS vues par le proxy"),
-                Page::Dns => ("DNS", "Requêtes de noms reçues par le résolveur intégré"),
-                Page::Alerts => ("Alertes", "Comportements suspects détectés sur le réseau"),
-                Page::Filter => (
-                    "Filtrage",
-                    "Listes de blocage, catégories et types de fichiers",
-                ),
-                _ => (
-                    "Paramètres",
-                    "Écoute, interception TLS, détection et journaux",
-                ),
-            };
-            let right: El = match app.page {
-                Page::Alerts => btn(
-                    p,
-                    "Tout marquer comme lu",
-                    Some(Ico::Check),
-                    Kind::Ghost,
-                    Some(Message::ClearAlerts),
-                ),
-                _ => Space::new(0, 0).into(),
-            };
-            row![
-                column![
-                    text(title)
-                        .size(size::DISPLAY)
-                        .font(UI_STRONG)
-                        .color(p.text),
-                    text(subtitle).size(size::BODY).color(p.muted),
-                ]
-                .spacing(6),
-                horizontal_space(),
-                right,
-            ]
-            .align_y(Alignment::End)
-            .into()
-        }
-    };
-    let band = column![
-        container(
-            column![topbar(app, p), header]
-                .spacing(20)
-                .padding(Padding::from([0, EDGE]).bottom(28)),
-        )
-        .width(Length::Fill)
-        .style(theme::hero(p)),
-        container(Space::new(Length::Fill, 1)).style(theme::rule(p)),
-    ];
 
     let page: El = match app.page {
         Page::Overview => overview::view(app, p),
         Page::Traffic => traffic::http_view(app, p),
         Page::Dns => traffic::dns_view(app, p),
         Page::Alerts => alerts::view(app, p),
+        Page::History => history::view(app, p),
+        Page::Rules => rules::view(app, p),
         Page::Filter => filter::view(app, p),
         Page::Settings => settings::view(app, p),
     };
 
     let main = column![
-        band,
+        topbar(app, p),
+        divider(p),
         container(page)
-            .padding(Padding::from([28, EDGE]).bottom(24))
+            .padding(Padding::from([EDGE - 4, EDGE]).bottom(EDGE))
             .width(Length::Fill)
             .height(Length::Fill)
     ]
     .width(Length::Fill)
     .height(Length::Fill);
 
-    let base = container(row![
-        sidebar(app, p),
-        container(Space::new(1, Length::Fill)).style(theme::rule(p)),
-        main
-    ])
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .style(theme::page_bg(p));
+    let base = container(row![sidebar(app, p), vdivider(p), main])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(theme::page_bg(p));
 
     match &app.toast {
         Some(t) => {
-            let toast = container(
+            let color = match t.kind {
+                ToastKind::Ok => p.ok,
+                ToastKind::Error => p.danger,
+                ToastKind::Info => p.accent_ink,
+            };
+            let mut r = row![
+                dot(color, 8),
                 text(t.text.clone())
                     .size(size::BODY)
                     .font(UI_BOLD)
-                    .color(p.on_ink),
-            )
-            .padding(Padding::from([12, 20]))
-            .max_width(640)
-            .style(theme::toast(p, p.accent));
+                    .color(p.text),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center);
+            if let Some(path) = &t.open {
+                r = r.push(btn(
+                    p,
+                    "Ouvrir",
+                    Some(Ico::External),
+                    Kind::Ghost,
+                    Some(Message::OpenFolder(path.clone())),
+                ));
+            }
+            let toast = container(r)
+                .padding(Padding::from([10, 16]))
+                .max_width(720)
+                .style(theme::toast(p));
             stack![
                 base,
                 container(toast)
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .padding(28)
-                    .center_x(Length::Fill)
+                    .padding(24)
+                    .align_right(Length::Fill)
                     .align_bottom(Length::Fill)
             ]
             .into()
@@ -142,41 +181,77 @@ pub fn view(app: &App) -> El<'_> {
     }
 }
 
-/// Barre supérieure : recherche à gauche, actions à droite, centrées verticalement.
+/// Indicateur de fraîcheur : « En direct » (vert), « En pause » (orange),
+/// « Données figées » si l'instantané a plus de 3 s, « Arrêté » sans moteur.
+fn live_indicator(app: &App, p: Pal) -> El<'_> {
+    let (label, sub, color) = match (&app.engine, app.paused, app.staleness()) {
+        (None, _, _) => ("Moteur arrêté", String::new(), p.faint),
+        (Some(_), true, _) => ("En pause", "Ctrl+P pour reprendre".to_string(), p.warn),
+        (Some(_), false, Some(age)) if age > 3.0 => {
+            ("Données figées", format!("depuis {age:.0} s"), p.warn)
+        }
+        (Some(_), false, _) => ("En direct", String::new(), p.ok),
+    };
+    let mut r = row![
+        container(dot(color, 7))
+            .padding(4)
+            .style(theme::tint(color, p)),
+        text(label).size(size::SMALL).font(UI_BOLD).color(p.text),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if !sub.is_empty() {
+        r = r.push(text(sub).size(size::SMALL).color(p.faint));
+    }
+    let b = button(r)
+        .padding(Padding::from([5, 8]))
+        .style(theme::btn_text(p));
+    if app.engine.is_some() {
+        b.on_press(Message::TogglePause).into()
+    } else {
+        b.into()
+    }
+}
+
+/// Barre supérieure : titre de la page à gauche, état et actions à droite.
 fn topbar(app: &App, p: Pal) -> El<'_> {
+    let (title, sub) = page_title(app.page);
     let search = widgets::search_box(
         p,
-        "Rechercher un domaine, un client, une URL…",
+        "Rechercher un hôte, un client, une URL",
         &app.search,
         Message::Search,
         Some(Message::SubmitSearch),
-        400.0,
+        300.0,
     );
-
-    let mut actions = row![].spacing(6).align_y(Alignment::Center);
-    if app.engine.is_some() {
-        actions = actions.push(btn(
-            p,
-            if app.paused { "En pause" } else { "En direct" },
-            Some(if app.paused { Ico::Play } else { Ico::Pause }),
-            Kind::Text,
-            Some(Message::TogglePause),
-        ));
-    }
-    actions = actions.push(btn(
-        p,
-        if app.dark { "Sombre" } else { "Clair" },
-        Some(if app.dark { Ico::Moon } else { Ico::Sun }),
-        Kind::Text,
-        Some(Message::ToggleTheme),
-    ));
-    actions = actions.push(Space::with_width(10));
-    actions = actions.push(if app.engine.is_some() {
+    let theme_btn = tooltip(
+        button(icon(
+            if app.dark { Ico::Sun } else { Ico::Moon },
+            16.0,
+            p.muted,
+        ))
+        .padding(7)
+        .on_press(Message::ToggleTheme)
+        .style(theme::btn_icon(p)),
+        container(
+            text(if app.dark {
+                "Thème clair (Ctrl+T)"
+            } else {
+                "Thème sombre (Ctrl+T)"
+            })
+            .size(size::CAPTION)
+            .color(p.on_ink),
+        )
+        .padding(Padding::from([4, 8]))
+        .style(theme::tooltip_box(p)),
+        tooltip::Position::Bottom,
+    );
+    let engine_btn = if app.engine.is_some() {
         btn(
             p,
-            "Arrêter le moteur",
+            "Arrêter",
             Some(Ico::Stop),
-            Kind::Primary,
+            Kind::Ghost,
             Some(Message::StopEngine),
         )
     } else {
@@ -187,32 +262,30 @@ fn topbar(app: &App, p: Pal) -> El<'_> {
             Kind::Primary,
             Some(Message::StartEngine),
         )
-    });
-
-    container(row![search, horizontal_space(), actions].align_y(Alignment::Center))
-        .height(Length::Fixed(BAR_H))
-        .center_y(Length::Fixed(BAR_H))
-        .into()
+    };
+    container(
+        row![
+            text(title).size(size::TITLE).font(UI_HEAVY).color(p.text),
+            text(sub).size(size::SMALL).color(p.faint),
+            horizontal_space(),
+            live_indicator(app, p),
+            search,
+            theme_btn,
+            engine_btn,
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([0, EDGE]))
+    .height(Length::Fixed(BAR_H))
+    .center_y(Length::Fixed(BAR_H))
+    .into()
 }
 
-fn nav_item<'a>(
-    p: Pal,
-    ico: Ico,
-    label: &'a str,
-    badge: Option<String>,
-    active: bool,
-    msg: Message,
-) -> El<'a> {
-    // Icône posée sur une tuile de 30 px : signature visuelle de la navigation.
-    let tile = container(icon(ico, 17.0, if active { p.on_accent } else { p.muted }))
-        .width(30)
-        .height(30)
-        .center_x(30)
-        .center_y(30)
-        .style(theme::icon_tile(p, active));
+fn nav_item<'a>(p: Pal, it: &NavItem, badge: Option<String>, active: bool) -> El<'a> {
     let mut r = row![
-        tile,
-        text(label)
+        icon(it.ico, 16.0, if active { p.accent_ink } else { p.muted }),
+        text(it.label)
             .size(size::BODY)
             .font(if active { UI_HEAVY } else { UI_BOLD })
             .color(if active { p.text } else { p.muted }),
@@ -228,59 +301,36 @@ fn nav_item<'a>(
                     .font(UI_HEAVY)
                     .color(p.on_accent),
             )
-            .padding(Padding::from([2, 8]))
-            .style(theme::fill_round(p.accent, 10.0)),
+            .padding(Padding::from([0, 6]))
+            .style(theme::fill_round(p.accent, 8.0)),
         );
     }
     button(r)
         .width(Length::Fill)
-        .padding(Padding::from([5, 8]))
-        .on_press(msg)
+        .padding(Padding::from([6, 10]))
+        .on_press(Message::Nav(it.page))
         .style(theme::btn_nav(p, active))
         .into()
-}
-
-fn side_label<'a>(p: Pal, s: &'a str) -> El<'a> {
-    container(
-        text(s.to_uppercase())
-            .size(size::CAPTION)
-            .font(UI_HEAVY)
-            .color(p.faint),
-    )
-    .padding(Padding::from([0, 14]).bottom(4))
-    .into()
-}
-
-fn side_info<'a>(p: Pal, ico: Ico, label: String, value: String) -> El<'a> {
-    container(
-        row![
-            icon(ico, 16.0, p.muted),
-            text(label).size(size::SMALL).color(p.text),
-            horizontal_space(),
-            text(value).size(size::CAPTION).color(p.muted),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center),
-    )
-    .padding(Padding::from([8, 14]))
-    .into()
 }
 
 fn sidebar(app: &App, p: Pal) -> El<'_> {
     let logo = container(
         row![
-            svg(app.brand().mark.clone()).width(30).height(30),
+            svg(app.brand().mark.clone()).width(24).height(24),
             text("Ferrox")
-                .size(size::TITLE)
+                .size(size::HEADING + 1)
                 .font(UI_HEAVY)
                 .color(p.text),
+            text(env!("CARGO_PKG_VERSION"))
+                .size(size::CAPTION)
+                .color(p.faint),
         ]
-        .spacing(11)
+        .spacing(9)
         .align_y(Alignment::Center),
     )
     .height(Length::Fixed(BAR_H))
     .center_y(Length::Fixed(BAR_H))
-    .padding(Padding::from([0, 14]));
+    .padding(Padding::from([0, 10]));
 
     let unseen = app
         .snap
@@ -289,121 +339,82 @@ fn sidebar(app: &App, p: Pal) -> El<'_> {
         .filter(|a| a.id > app.alerts_cleared_at)
         .count();
 
-    let mut nav = column![].spacing(2);
-    for (page, ico, label) in NAV {
-        let badge = (page == Page::Alerts && unseen > 0).then(|| unseen.min(999).to_string());
-        nav = nav.push(nav_item(
-            p,
-            ico,
-            label,
-            badge,
-            app.page == page,
-            Message::Nav(page),
-        ));
+    let mut nav = column![].spacing(18);
+    for (group, items) in GROUPS {
+        let mut g =
+            column![
+                container(text(group).size(size::CAPTION).font(UI_BOLD).color(p.faint))
+                    .padding(Padding::from([0, 10]).bottom(4))
+            ]
+            .spacing(1);
+        for it in items {
+            let badge =
+                (it.page == Page::Alerts && unseen > 0).then(|| unseen.min(999).to_string());
+            g = g.push(nav_item(p, it, badge, app.page == it.page));
+        }
+        nav = nav.push(g);
     }
 
-    // Points d'écoute, présentés comme les « projets » de la référence.
-    let mut listen = column![side_label(p, "Écoute")].spacing(2);
+    // Pied : état du moteur et points d'écoute.
+    let (state, color) = match (&app.engine, &app.engine_error) {
+        (Some(_), _) => ("Moteur actif", p.ok),
+        (None, Some(_)) => ("Erreur au démarrage", p.danger),
+        (None, None) => ("Moteur arrêté", p.faint),
+    };
+    let mut foot = column![row![
+        dot(color, 8),
+        text(state).size(size::SMALL).font(UI_HEAVY).color(p.text),
+        horizontal_space(),
+        text(if app.engine.is_some() {
+            crate::fmt::uptime(app.snap.uptime_s)
+        } else {
+            String::new()
+        })
+        .size(size::CAPTION)
+        .color(p.faint),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)]
+    .spacing(6);
     if let Some(e) = &app.engine {
         for (name, addr) in &e.listeners {
-            let ico = if name.starts_with("DNS") {
-                Ico::Dns
-            } else {
-                Ico::Traffic
-            };
             let short = name
                 .replace("Proxy explicite", "Proxy")
                 .replace("DNS UDP/TCP", "DNS")
+                .replace("API et métriques", "API")
                 .replace("Transparent ", "Transp. ");
-            listen = listen.push(side_info(p, ico, short, addr.clone()));
+            foot = foot.push(
+                row![
+                    text(short).size(size::CAPTION).color(p.muted),
+                    horizontal_space(),
+                    widgets::mono(addr, size::CAPTION, p.muted),
+                ]
+                .align_y(Alignment::Center),
+            );
         }
-        if app.config.tls.mitm {
-            listen = listen.push(side_info(
-                p,
-                Ico::Lock,
-                "Interception TLS".into(),
-                "active".into(),
-            ));
-        }
-    } else {
-        listen = listen.push(side_info(
-            p,
-            Ico::Stop,
-            "Aucun écouteur".into(),
-            String::new(),
-        ));
+    } else if let Some(e) = &app.engine_error {
+        foot = foot.push(
+            text(crate::fmt::truncate(e, 90))
+                .size(size::CAPTION)
+                .color(p.danger),
+        );
     }
-    listen = listen.push(side_info(
-        p,
-        Ico::Filter,
-        "Domaines filtrés".into(),
-        crate::fmt::count(app.filter_domains as u64),
-    ));
-
-    // Pied : état du moteur, aligné sur le bas du contenu.
-    let (state, sub, color) = match (&app.engine, &app.engine_error) {
-        (Some(_), _) => (
-            "Moteur actif",
-            format!("depuis {}", crate::fmt::uptime(app.snap.uptime_s)),
-            p.ok,
-        ),
-        (None, Some(e)) => ("Erreur", crate::fmt::truncate(e, 28), p.danger),
-        (None, None) => ("Moteur arrêté", "aucune capture".into(), p.faint),
-    };
-    let footer = row![
-        container(
-            container(Space::new(0, 0))
-                .width(10)
-                .height(10)
-                .style(theme::fill_round(color, 5.0))
-        )
-        .width(34)
-        .height(34)
-        .center_x(34)
-        .center_y(34)
-        .style(theme::fill_round(theme::alpha(color, 0.15), 17.0)),
-        column![
-            text(state).size(size::BODY).font(UI_BOLD).color(p.text),
-            text(sub).size(size::CAPTION).color(p.muted),
-        ]
-        .spacing(2),
-        horizontal_space(),
-        button(icon(
-            if app.engine.is_some() {
-                Ico::Stop
-            } else {
-                Ico::Play
-            },
-            18.0,
-            p.text
-        ))
-        .padding(8)
-        .on_press(if app.engine.is_some() {
-            Message::StopEngine
-        } else {
-            Message::StartEngine
-        })
-        .style(theme::btn_icon(p)),
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
 
     container(
         column![
             logo,
-            Space::with_height(16),
+            Space::with_height(8),
             nav,
-            Space::with_height(28),
-            listen,
             vertical_space(),
-            container(footer)
-                .padding(Padding::from([12, 14]))
-                .style(theme::card_soft(p)),
+            container(foot)
+                .padding(Padding::from([10, 12]))
+                .width(Length::Fill)
+                .style(theme::card(p)),
         ]
-        .padding(Padding::from([0, 20]).bottom(24)),
+        .padding(Padding::from([0, 12]).bottom(14)),
     )
-    .width(Length::Fixed(268.0))
+    .width(Length::Fixed(SIDEBAR_W))
     .height(Length::Fill)
-    .style(theme::sidebar(p))
+    .style(theme::page_bg(p))
     .into()
 }

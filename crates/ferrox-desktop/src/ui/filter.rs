@@ -2,7 +2,8 @@
 
 use super::overview::category_color;
 use super::widgets::{
-    btn, card, chip, hint, input_add, mono, mono_wrap, tag, toggle_row, El, Kind,
+    btn, chip, divider, hint, input_add, mono, mono_wrap, panel, tag, toggle_row, El, Kind, GAP,
+    PAD_X,
 };
 use crate::app::{App, ListKind, Message, Toggle};
 use crate::fmt;
@@ -32,10 +33,40 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
     let mut lists = column![].spacing(12);
     for (i, l) in f.lists.iter().enumerate() {
         let status = app.list_status.iter().find(|r| r.name == l.name);
-        let status_el: El = match status {
-            Some(r) if r.ok => mono(&r.message, size::BODY, p.ok).into(),
-            Some(r) => mono(fmt::truncate(&r.message, 40), size::BODY, p.danger).into(),
-            None => Space::new(0, 0).into(),
+        let updated = ferrox_core::filter::lists::list_updated_at(&app.paths, &l.name);
+        let status_el: El = match (status, updated) {
+            (Some(r), _) if !r.ok => column![
+                text("Échec").size(size::SMALL).color(p.danger),
+                text(fmt::truncate(&r.message, 40))
+                    .size(size::CAPTION)
+                    .color(p.muted),
+            ]
+            .align_x(Alignment::End)
+            .into(),
+            (_, Some(t)) => column![
+                text(fmt::ago(t, app.now)).size(size::SMALL).color(
+                    if app.now - t > 48 * 3_600_000 {
+                        p.warn
+                    } else {
+                        p.muted
+                    }
+                ),
+                text(
+                    status
+                        .filter(|r| r.ok)
+                        .map(|r| r.message.clone())
+                        .unwrap_or_else(|| "à jour".into())
+                )
+                .size(size::CAPTION)
+                .color(p.faint),
+            ]
+            .align_x(Alignment::End)
+            .into(),
+            (_, None) if l.enabled => text("jamais téléchargée")
+                .size(size::SMALL)
+                .color(p.warn)
+                .into(),
+            _ => Space::new(0, 0).into(),
         };
         lists = lists.push(
             row![
@@ -53,7 +84,7 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
-                    mono(fmt::truncate(&l.url, 64), size::BODY, p.faint),
+                    mono(fmt::truncate(&l.url, 64), size::SMALL, p.faint),
                 ]
                 .spacing(3)
                 .width(Length::Fill),
@@ -91,26 +122,17 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
             Some(Message::UpdateLists),
         )
     };
-    let lists_card = card(
+    let lists_card = panel(
         p,
         "Listes de blocage",
-        Some(Ico::List),
+        None,
         Some(update_btn),
-        column![
-            lists,
-            container(Space::new(Length::Fill, 1)).style(theme::fill(p.line)),
-            lists_footer
-        ]
-        .spacing(20)
-        .into(),
+        column![lists, divider(p), lists_footer].spacing(20).into(),
     );
 
     // Catégories UT1.
     let cat_dir = app.paths.categories_dir(f);
-    let categories_card = card(
-        p,
-        "Catégories (base UT1)",
-        Some(Ico::Filter),
+    let categories_card = panel(p, "Catégories (base UT1)", None,
         Some(btn(p, "Ouvrir le dossier", Some(Ico::Export), Kind::Ghost, Some(Message::OpenFolder(cat_dir.clone())))),
         column![
             hint(p, "Base de l'Université Toulouse Capitole : extrayez l'archive dans le dossier, chaque catégorie y a son sous-dossier avec un fichier « domains »."),
@@ -128,11 +150,18 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
         .into(),
     );
 
-    let block_card = card(
+    let block_card = panel(
         p,
         "Blocage manuel",
-        Some(Ico::Close),
-        Some(mono(f.custom_block.len(), size::CAPTION, p.muted).into()),
+        None,
+        Some(
+            mono(
+                format!("{} domaines", f.custom_block.len()),
+                size::SMALL,
+                p.faint,
+            )
+            .into(),
+        ),
         column![
             input_add(
                 p,
@@ -152,11 +181,11 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
         .into(),
     );
 
-    let allow_card = card(
+    let allow_card = panel(
         p,
         "Toujours autorisés",
-        Some(Ico::Check),
-        Some(mono(f.allow.len(), size::CAPTION, p.muted).into()),
+        None,
+        Some(mono(format!("{} domaines", f.allow.len()), size::SMALL, p.faint).into()),
         column![
             hint(p, "Prioritaires sur toutes les listes (faux positifs)."),
             input_add(
@@ -172,10 +201,10 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
         .into(),
     );
 
-    let files_card = card(
+    let files_card = panel(
         p,
         "Types de fichiers",
-        Some(Ico::Export),
+        None,
         None,
         column![
             input_add(
@@ -238,7 +267,7 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
         ]
         .align_y(Alignment::Center),
     )
-    .padding(Padding::from([14, 20]))
+    .padding(Padding::from([10, PAD_X]))
     .style(theme::card(p));
 
     column![
@@ -246,17 +275,18 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
             p,
             column![row![
                 column![lists_card, categories_card]
-                    .spacing(20)
+                    .spacing(GAP)
                     .width(Length::FillPortion(1)),
                 column![block_card, allow_card, files_card]
-                    .spacing(20)
+                    .spacing(GAP)
                     .width(Length::FillPortion(1)),
             ]
-            .spacing(20),]
+            .spacing(GAP)
+            .padding(Padding::ZERO.right(8)),]
         ),
         footer,
     ]
-    .spacing(20)
+    .spacing(GAP)
     .height(Length::Fill)
     .into()
 }

@@ -244,13 +244,27 @@ fn html_escape(s: &str) -> String {
 
 fn block_page(host: &str, r: &BlockReason) -> Response<ProxyBody> {
     let page = format!(
-        "<!doctype html><html lang=fr><meta charset=utf-8><title>Bloqué par Ferrox</title>\
-<body style=\"margin:0;background:#101113;color:#e9e6e1;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh\">\
-<main style=\"max-width:560px;padding:32px;border-left:4px solid #e0632e;background:#17191c\">\
-<p style=\"letter-spacing:.2em;font-size:12px;color:#e0632e;margin:0\">FERROX</p>\
-<h1 style=\"font-size:24px;margin:8px 0 16px\">Accès bloqué</h1>\
-<p>La ressource <b>{}</b> a été bloquée par la politique de filtrage.</p>\
-<p style=\"color:#9a958d\">Motif : {} &middot; catégorie : {}</p></main></body></html>",
+        "<!doctype html><html lang=fr><meta charset=utf-8>\
+<meta name=viewport content=\"width=device-width,initial-scale=1\">\
+<title>Accès bloqué · Ferrox</title><style>\
+:root{{--bg:#F7F7F8;--panel:#fff;--line:#E7E7EA;--text:#18181B;--muted:#63636B;--brand:#6D3FD9;--block:#CF304A}}\
+@media (prefers-color-scheme:dark){{:root{{--bg:#0D0D0D;--panel:#141414;--line:#252525;--text:#EDEDED;--muted:#A0A0A0;--brand:#A78BFA;--block:#F0566B}}}}\
+*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;\
+background:var(--bg);color:var(--text);font:15px/1.55 'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif}}\
+main{{width:100%;max-width:520px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}}\
+header{{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid var(--line);font-weight:600}}\
+header b{{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:#7C3AED;color:#fff;font-size:13px}}\
+section{{padding:22px 20px 24px}}h1{{font-size:20px;margin:0 0 8px}}p{{margin:0 0 14px;color:var(--muted)}}\
+.host{{color:var(--text);font-weight:600;word-break:break-all}}\
+dl{{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0;font-size:13px}}dt{{color:var(--muted)}}dd{{margin:0}}\
+.state{{display:inline-flex;align-items:center;gap:6px;color:var(--block);font-weight:600}}\
+.state:before{{content:'';width:7px;height:7px;border-radius:50%;background:var(--block)}}</style>\
+<main><header><b>F</b>Ferrox</header><section>\
+<h1>Accès bloqué</h1>\
+<p>La ressource <span class=host>{}</span> n'est pas accessible depuis ce réseau.</p>\
+<dl><dt>État</dt><dd><span class=state>Bloqué</span></dd>\
+<dt>Motif</dt><dd>{}</dd><dt>Catégorie</dt><dd>{}</dd></dl>\
+</section></main>",
         html_escape(host),
         html_escape(&r.reason),
         html_escape(&r.category)

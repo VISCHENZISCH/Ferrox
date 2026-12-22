@@ -97,3 +97,20 @@ pub fn truncate(s: &str, n: usize) -> String {
         t
     }
 }
+
+/// Heure locale HH:MM.
+pub fn hm(ms: i64) -> String {
+    let t = local(ms);
+    format!("{:02}:{:02}", t.hour(), t.minute())
+}
+
+/// Date locale courte JJ/MM.
+pub fn day(ms: i64) -> String {
+    let t = local(ms);
+    format!("{:02}/{:02}", t.day(), u8::from(t.month()))
+}
+
+/// Date et heure locales « JJ/MM HH:MM ».
+pub fn stamp(ms: i64) -> String {
+    format!("{} {}", day(ms), hm(ms))
+}

@@ -3,8 +3,10 @@
 use crate::icons::Brand;
 use crate::theme::Pal;
 use ferrox_core::config::DnsBlockMode;
-use ferrox_core::event::now_ms;
+use ferrox_core::detect::rules::RuleSet;
+use ferrox_core::event::{now_ms, Severity};
 use ferrox_core::filter::lists::UpdateResult;
+use ferrox_core::history::{HistoryReader, MinutePoint, PeriodTotals, StoredAlert};
 use ferrox_core::{Config, Engine, Paths, Snapshot, SnapshotOpts};
 use iced::{Subscription, Task, Theme};
 use std::path::PathBuf;
@@ -16,8 +18,64 @@ pub enum Page {
     Traffic,
     Dns,
     Alerts,
+    History,
+    Rules,
     Filter,
     Settings,
+}
+
+/// Période affichée par la page Historique.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Range {
+    Hour,
+    Day,
+    Week,
+    Month,
+}
+
+impl Range {
+    pub const ALL: [Range; 4] = [Range::Hour, Range::Day, Range::Week, Range::Month];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Range::Hour => "1 h",
+            Range::Day => "24 h",
+            Range::Week => "7 j",
+            Range::Month => "30 j",
+        }
+    }
+
+    /// Durée en millisecondes et pas d'agrégation en minutes.
+    pub fn span(self) -> (i64, i64) {
+        match self {
+            Range::Hour => (3_600_000, 1),
+            Range::Day => (86_400_000, 30),
+            Range::Week => (7 * 86_400_000, 360),
+            Range::Month => (30 * 86_400_000, 1440),
+        }
+    }
+}
+
+/// Données de la page Historique, lues dans SQLite hors du fil de l'interface.
+#[derive(Debug, Clone, Default)]
+pub struct HistoryData {
+    pub series: Vec<MinutePoint>,
+    pub totals: PeriodTotals,
+    pub alerts: Vec<StoredAlert>,
+}
+
+/// Tableau à exporter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportKind {
+    Traffic,
+    Dns,
+    Alerts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Csv,
+    Json,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +106,15 @@ pub enum Field {
     ConnectPorts,
     AuthUser,
     AuthPassword,
+    RetentionDays,
+    MaxLogMb,
+    HistoryDays,
+    UpdateHours,
+    ApiListen,
+    ApiAllow,
+    ApiToken,
+    CaDays,
+    RulesFile,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -58,6 +125,9 @@ pub enum Toggle {
     Jsonl,
     Sniff,
     UaEmpty,
+    MaskQuery,
+    History,
+    Api,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -99,6 +169,14 @@ pub enum Message {
     Copy(String),
     OpenFolder(PathBuf),
     ClearAlerts,
+    SelectAlert(u64),
+    ShowTraffic(String),
+    AlertSeverity(Option<Severity>),
+    HistoryRange(Range),
+    HistoryLoaded(Result<HistoryData, String>),
+    Export(ExportKind, ExportFormat),
+    ReloadRules,
+    RenewCa,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,10 +188,10 @@ pub enum ToastKind {
 
 pub struct Toast {
     pub text: String,
-    /// Gardé pour un style par type ; l'interface monochrome ne le distingue pas encore.
-    #[allow(dead_code)]
     pub kind: ToastKind,
     pub at: Instant,
+    /// Fichier ou dossier à ouvrir depuis la notification.
+    pub open: Option<PathBuf>,
 }
 
 /// Débit du proxy en temps réel, calculé à partir des compteurs d'octets du moteur.
@@ -211,6 +289,15 @@ pub struct Form {
     pub connect_ports: String,
     pub auth_user: String,
     pub auth_password: String,
+    pub retention_days: String,
+    pub max_log_mb: String,
+    pub history_days: String,
+    pub update_hours: String,
+    pub api_listen: String,
+    pub api_allow: String,
+    pub api_token: String,
+    pub ca_days: String,
+    pub rules_file: String,
 }
 
 impl Form {
@@ -260,6 +347,20 @@ impl Form {
                 .auth
                 .as_ref()
                 .map(|a| a.password.clone())
+                .unwrap_or_default(),
+            retention_days: c.log.retention_days.to_string(),
+            max_log_mb: c.log.max_total_mb.to_string(),
+            history_days: c.history.retention_days.to_string(),
+            update_hours: c.filter.update_interval_h.to_string(),
+            api_listen: c.api.listen.clone(),
+            api_allow: c.api.allow.join(", "),
+            api_token: c.api.token.clone().unwrap_or_default(),
+            ca_days: c.tls.ca_validity_days.to_string(),
+            rules_file: c
+                .detect
+                .rules_file
+                .as_ref()
+                .map(|p| p.display().to_string())
                 .unwrap_or_default(),
         }
     }
@@ -371,6 +472,61 @@ impl Form {
         if let Some(v) = num("seuil d'entropie", &self.entropy, 2.0, 5.0) {
             c.detect.dns.entropy_threshold = v;
         }
+        if let Some(v) = num(
+            "rétention des journaux (jours)",
+            &self.retention_days,
+            0.0,
+            3650.0,
+        ) {
+            c.log.retention_days = v as u32;
+        }
+        if let Some(v) = num(
+            "taille maximale des journaux (Mio)",
+            &self.max_log_mb,
+            0.0,
+            10_000_000.0,
+        ) {
+            c.log.max_total_mb = v as u64;
+        }
+        if let Some(v) = num(
+            "rétention de l'historique (jours)",
+            &self.history_days,
+            0.0,
+            3650.0,
+        ) {
+            c.history.retention_days = v as u32;
+        }
+        if let Some(v) = num(
+            "mise à jour des listes (heures)",
+            &self.update_hours,
+            0.0,
+            8760.0,
+        ) {
+            c.filter.update_interval_h = v as u64;
+        }
+        if let Some(v) = num("validité de la CA (jours)", &self.ca_days, 1.0, 3650.0) {
+            c.tls.ca_validity_days = v as u32;
+        }
+        if c.api.enabled && !addr_ok(self.api_listen.trim()) {
+            errs.push(format!(
+                "adresse de l'API invalide : « {} » (attendu ip:port)",
+                self.api_listen.trim()
+            ));
+        }
+        c.api.listen = self.api_listen.trim().to_string();
+        let api_allow = list(&self.api_allow);
+        for n in &api_allow {
+            if ferrox_core::access::Cidr::parse(n).is_none() {
+                errs.push(format!("réseau autorisé de l'API invalide : « {n} »"));
+            }
+        }
+        c.api.allow = if api_allow.is_empty() {
+            ferrox_core::config::default_allow()
+        } else {
+            api_allow
+        };
+        c.api.token = opt(&self.api_token);
+        c.detect.rules_file = opt(&self.rules_file).map(PathBuf::from);
         errs
     }
 }
@@ -405,6 +561,15 @@ pub struct App {
     pub ca_path: Option<PathBuf>,
     pub toast: Option<Toast>,
     pub now: i64,
+    /// Dernier rafraîchissement de l'instantané (indicateur « en direct »).
+    pub refreshed: Option<Instant>,
+    pub selected_alert: Option<u64>,
+    pub alert_severity: Option<Severity>,
+    pub range: Range,
+    pub history: Option<HistoryData>,
+    pub history_error: Option<String>,
+    pub history_loading: bool,
+    pub rules: Result<RuleSet, String>,
 }
 
 impl App {
@@ -444,6 +609,8 @@ impl App {
                 Ok("alerts") => Page::Alerts,
                 Ok("filter") => Page::Filter,
                 Ok("settings") => Page::Settings,
+                Ok("history") => Page::History,
+                Ok("rules") => Page::Rules,
                 _ => Page::Overview,
             },
             dark,
@@ -466,8 +633,17 @@ impl App {
             ca_path: None,
             toast: None,
             now: now_ms(),
+            refreshed: None,
+            selected_alert: None,
+            alert_severity: None,
+            range: Range::Day,
+            history: None,
+            history_error: None,
+            history_loading: false,
+            rules: Ok(RuleSet::default()),
         };
         app.start_engine();
+        app.load_rules();
         if let Some(e) = load_err {
             app.notify(e, ToastKind::Error);
         }
@@ -475,12 +651,14 @@ impl App {
         let missing = std::fs::read_dir(app.paths.lists_dir())
             .map(|mut d| d.next().is_none())
             .unwrap_or(true);
-        let task = if missing {
-            Task::done(Message::UpdateLists)
-        } else {
-            Task::none()
-        };
-        (app, task)
+        let mut tasks = vec![];
+        if missing {
+            tasks.push(Task::done(Message::UpdateLists));
+        }
+        if app.page == Page::History {
+            tasks.push(app.load_history());
+        }
+        (app, Task::batch(tasks))
     }
 
     pub fn pal(&self) -> Pal {
@@ -515,7 +693,73 @@ impl App {
             text: text.into(),
             kind,
             at: Instant::now(),
+            open: None,
         });
+    }
+
+    /// Relit le fichier de règles pour la page Règles.
+    pub fn load_rules(&mut self) {
+        let path = self.paths.rules_file(&self.config.detect);
+        self.rules = if path.exists() {
+            RuleSet::load(&path)
+        } else {
+            Ok(RuleSet::default())
+        };
+    }
+
+    pub fn rules_path(&self) -> PathBuf {
+        self.paths.rules_file(&self.config.detect)
+    }
+
+    pub fn history_path(&self) -> PathBuf {
+        self.paths.history_file(&self.config.history)
+    }
+
+    /// Lit l'historique de la période choisie, hors du fil de l'interface.
+    fn load_history(&mut self) -> Task<Message> {
+        if !self.config.history.enabled {
+            self.history_error = Some("historique désactivé dans les paramètres".into());
+            return Task::none();
+        }
+        self.history_loading = true;
+        let path = self.history_path();
+        let (span, step) = self.range.span();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || -> Result<HistoryData, String> {
+                    let r = HistoryReader::open(&path).map_err(|e| e.to_string())?;
+                    let now = now_ms();
+                    let from = now - span;
+                    Ok(HistoryData {
+                        series: r.series(from, now, step).map_err(|e| e.to_string())?,
+                        totals: r.totals(from, now).map_err(|e| e.to_string())?,
+                        alerts: r.alerts(300, Some(from)).map_err(|e| e.to_string())?,
+                    })
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            },
+            Message::HistoryLoaded,
+        )
+    }
+
+    /// Âge de l'instantané affiché, en secondes (None : rien d'affiché).
+    pub fn staleness(&self) -> Option<f32> {
+        self.refreshed.map(|t| t.elapsed().as_secs_f32())
+    }
+
+    fn export(&mut self, kind: ExportKind, fmt: ExportFormat) {
+        match crate::export::write(self, kind, fmt) {
+            Ok((path, n)) => {
+                self.toast = Some(Toast {
+                    text: format!("{n} lignes exportées : {}", path.display()),
+                    kind: ToastKind::Ok,
+                    at: Instant::now(),
+                    open: path.parent().map(PathBuf::from),
+                });
+            }
+            Err(e) => self.notify(format!("Export impossible : {e}"), ToastKind::Error),
+        }
     }
 
     fn start_engine(&mut self) {
@@ -553,6 +797,7 @@ impl App {
             });
             let t = self.snap.totals;
             self.rate.update(t.live_bytes_up, t.live_bytes_down);
+            self.refreshed = Some(Instant::now());
         }
     }
 
@@ -614,15 +859,78 @@ impl App {
                 if !self.paused {
                     self.refresh();
                 }
-                if self
-                    .toast
-                    .as_ref()
-                    .is_some_and(|t| t.at.elapsed() > Duration::from_secs(5))
-                {
+                if self.toast.as_ref().is_some_and(|t| {
+                    t.at.elapsed() > Duration::from_secs(if t.open.is_some() { 8 } else { 5 })
+                }) {
                     self.toast = None;
                 }
             }
-            Message::Nav(p) => self.page = p,
+            Message::Nav(p) => {
+                self.page = p;
+                match p {
+                    Page::History => return self.load_history(),
+                    Page::Rules => self.load_rules(),
+                    _ => {}
+                }
+            }
+            Message::SelectAlert(id) => {
+                self.selected_alert = Some(id);
+                self.page = Page::Alerts;
+            }
+            Message::ShowTraffic(q) => {
+                self.traffic_query = q;
+                self.traffic_filter = ActionFilter::All;
+                self.page = Page::Traffic;
+            }
+            Message::AlertSeverity(s) => self.alert_severity = s,
+            Message::HistoryRange(r) => {
+                self.range = r;
+                return self.load_history();
+            }
+            Message::HistoryLoaded(r) => {
+                self.history_loading = false;
+                match r {
+                    Ok(d) => {
+                        self.history = Some(d);
+                        self.history_error = None;
+                    }
+                    Err(e) => self.history_error = Some(e),
+                }
+            }
+            Message::Export(k, f) => self.export(k, f),
+            Message::ReloadRules => {
+                self.load_rules();
+                if let Some(e) = &self.engine {
+                    e.reload_rules();
+                }
+                match &self.rules {
+                    Ok(r) => self.notify(
+                        format!("Règles rechargées : {} actives", r.enabled()),
+                        ToastKind::Ok,
+                    ),
+                    Err(e) => self.notify(
+                        format!("Règles invalides, précédentes conservées : {e}"),
+                        ToastKind::Error,
+                    ),
+                }
+            }
+            Message::RenewCa => match ferrox_core::renew_ca(&self.config, &self.paths) {
+                Ok(p) => {
+                    self.ca_path = Some(p.clone());
+                    let running = self.engine.is_some() && self.config.tls.mitm;
+                    if running {
+                        self.start_engine();
+                    }
+                    self.notify(
+                        format!(
+                            "Nouvelle CA créée : installez {} sur les postes",
+                            p.display()
+                        ),
+                        ToastKind::Ok,
+                    );
+                }
+                Err(e) => self.notify(format!("CA : {e}"), ToastKind::Error),
+            },
             Message::SetTheme(dark) => {
                 self.dark = dark;
                 self.config.ui.theme = if dark { "dark" } else { "light" }.into();
@@ -763,6 +1071,15 @@ impl App {
                     Field::ConnectPorts => &mut s.connect_ports,
                     Field::AuthUser => &mut s.auth_user,
                     Field::AuthPassword => &mut s.auth_password,
+                    Field::RetentionDays => &mut s.retention_days,
+                    Field::MaxLogMb => &mut s.max_log_mb,
+                    Field::HistoryDays => &mut s.history_days,
+                    Field::UpdateHours => &mut s.update_hours,
+                    Field::ApiListen => &mut s.api_listen,
+                    Field::ApiAllow => &mut s.api_allow,
+                    Field::ApiToken => &mut s.api_token,
+                    Field::CaDays => &mut s.ca_days,
+                    Field::RulesFile => &mut s.rules_file,
                 } = v;
             }
             Message::Flag(t, v) => match t {
@@ -772,6 +1089,9 @@ impl App {
                 Toggle::Jsonl => self.draft.log.jsonl = v,
                 Toggle::Sniff => self.draft.filter.sniff_magic = v,
                 Toggle::UaEmpty => self.draft.detect.user_agent.alert_empty = v,
+                Toggle::MaskQuery => self.draft.log.mask_query = v,
+                Toggle::History => self.draft.history.enabled = v,
+                Toggle::Api => self.draft.api.enabled = v,
             },
             Message::BlockMode(m) => self.draft.dns.block_mode = m,
             Message::SaveSettings => {
@@ -790,12 +1110,17 @@ impl App {
                 self.draft.tls = self.config.tls.clone();
                 self.draft.detect = self.config.detect.clone();
                 self.draft.log = self.config.log.clone();
+                self.draft.history = self.config.history.clone();
+                self.draft.api = self.config.api.clone();
                 self.draft.filter.categories_dir = self.config.filter.categories_dir.clone();
+                self.draft.filter.update_interval_h = self.config.filter.update_interval_h;
                 if self.save_config() {
+                    self.load_rules();
                     match &self.engine {
-                        // Seuils de détection seulement : appliqués à chaud, statistiques conservées.
+                        // Réglages modifiables à chaud : appliqués sans perdre les statistiques.
                         Some(engine) if !restart => {
-                            engine.set_detect_config(self.config.detect.clone());
+                            engine.apply_live(&self.config);
+                            engine.reload_rules();
                             self.notify("Paramètres enregistrés et appliqués", ToastKind::Ok);
                         }
                         Some(_) => {
@@ -826,7 +1151,9 @@ impl App {
                 return iced::clipboard::write(s);
             }
             Message::OpenFolder(p) => {
-                let _ = std::fs::create_dir_all(&p);
+                if p.extension().is_none() {
+                    let _ = std::fs::create_dir_all(&p);
+                }
                 let opener = if cfg!(target_os = "macos") {
                     "open"
                 } else if cfg!(target_os = "windows") {
@@ -843,7 +1170,7 @@ impl App {
     }
 }
 
-/// Raccourcis : Ctrl+1…6 pages, Ctrl+T thème, Ctrl+P pause du direct.
+/// Raccourcis : Ctrl+1…8 pages, Ctrl+T thème, Ctrl+P pause du direct.
 fn shortcut(key: iced::keyboard::Key, mods: iced::keyboard::Modifiers) -> Option<Message> {
     use iced::keyboard::Key;
     if !mods.command() {
@@ -855,8 +1182,10 @@ fn shortcut(key: iced::keyboard::Key, mods: iced::keyboard::Modifiers) -> Option
         "2" | "é" => Message::Nav(Page::Traffic),
         "3" | "\"" => Message::Nav(Page::Dns),
         "4" | "'" => Message::Nav(Page::Alerts),
-        "5" | "(" => Message::Nav(Page::Filter),
-        "6" | "-" => Message::Nav(Page::Settings),
+        "5" | "(" => Message::Nav(Page::History),
+        "6" | "-" => Message::Nav(Page::Rules),
+        "7" | "è" => Message::Nav(Page::Filter),
+        "8" | "_" => Message::Nav(Page::Settings),
         "t" => Message::ToggleTheme,
         "p" => Message::TogglePause,
         _ => return None,

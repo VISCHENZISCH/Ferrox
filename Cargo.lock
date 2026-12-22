@@ -1190,10 +1190,32 @@ name = "ferrox-desktop"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "directories",
  "ferrox-core",
  "iced",
+ "serde_json",
  "time",
  "tokio",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ferrox-web"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "ferrox-core",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "parking_lot 0.12.5",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "tracing",
  "tracing-subscriber",
 ]
 

@@ -1,9 +1,10 @@
 //! Tableaux temps réel : trafic web et requêtes DNS.
 
 use super::widgets::{
-    caps, cell, divider, empty_state, icon_btn, mono, search_box, seg, state_chip, vscroll, El, GAP,
+    btn, caps, cell, divider, empty_state, icon_btn, mono, search_box, seg, state_chip, vscroll,
+    El, Kind, GAP, PAD_X,
 };
-use crate::app::{ActionFilter, App, Message};
+use crate::app::{ActionFilter, App, ExportFormat, ExportKind, Message};
 use crate::fmt;
 use crate::icons::{icon, Ico};
 use crate::theme::{self, size, Pal, UI_BOLD};
@@ -17,6 +18,7 @@ fn row_style(_p: Pal, _i: usize, _blocked: bool) -> impl Fn(&Theme) -> container
     move |_| container::Style::default()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn toolbar<'a>(
     p: Pal,
     query: &str,
@@ -25,8 +27,9 @@ fn toolbar<'a>(
     on_filter: fn(ActionFilter) -> Message,
     (shown, total): (usize, usize),
     placeholder: &str,
+    export: ExportKind,
 ) -> El<'a> {
-    let search = search_box(p, placeholder, query, on_query, None, 400.0);
+    let search = search_box(p, placeholder, query, on_query, None, 360.0);
     row![
         search,
         seg(
@@ -50,13 +53,25 @@ fn toolbar<'a>(
             ]
         ),
         horizontal_space(),
-        mono(
-            format!("{shown} affichées sur {total}"),
-            size::SMALL,
-            p.muted
+        text(format!("{shown} affichées sur {total}"))
+            .size(size::SMALL)
+            .color(p.faint),
+        btn(
+            p,
+            "CSV",
+            Some(Ico::Download),
+            Kind::Ghost,
+            (total > 0).then_some(Message::Export(export, ExportFormat::Csv))
+        ),
+        btn(
+            p,
+            "JSON",
+            Some(Ico::Download),
+            Kind::Ghost,
+            (total > 0).then_some(Message::Export(export, ExportFormat::Json))
         ),
     ]
-    .spacing(12)
+    .spacing(10)
     .align_y(Alignment::Center)
     .into()
 }
@@ -93,7 +108,7 @@ fn table<'a>(p: Pal, header: El<'a>, rows: Vec<El<'a>>, empty: El<'a>) -> El<'a>
     };
     container(
         column![
-            container(header).padding(Padding::from([14, 20])),
+            container(header).padding(Padding::from([9, PAD_X])),
             divider(p),
             body
         ]
@@ -168,10 +183,10 @@ pub fn http_view(app: &App, p: Pal) -> El<'_> {
                 match &e.user_agent {
                     Some(ua) => tooltip(
                         inner,
-                        container(mono(fmt::truncate(ua, 160), size::BODY, p.text))
+                        container(mono(fmt::truncate(ua, 160), size::SMALL, p.on_ink))
                             .padding(8)
                             .max_width(460)
-                            .style(theme::raised(p)),
+                            .style(theme::tooltip_box(p)),
                         tooltip::Position::Bottom,
                     )
                     .into(),
@@ -243,13 +258,13 @@ pub fn http_view(app: &App, p: Pal) -> El<'_> {
                     if blocked {
                         El::from(Space::new(28, 28))
                     } else {
-                        icon_btn(p, Ico::Filter, p.muted, Message::QuickBlock(e.host.clone()))
+                        icon_btn(p, Ico::Filter, p.faint, Message::QuickBlock(e.host.clone()))
                     },
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
             )
-            .padding(Padding::from([8, 20]))
+            .padding(Padding::from([6, PAD_X]))
             .style(row_style(p, i, blocked))
             .into()
         })
@@ -264,7 +279,8 @@ pub fn http_view(app: &App, p: Pal) -> El<'_> {
             app.traffic_filter,
             Message::TrafficFilter,
             (shown, all.len()),
-            "Filtrer : hôte, client, chemin, User-Agent…",
+            "Filtrer : hôte, client, chemin, User-Agent",
+            ExportKind::Traffic,
         ),
         table(
             p,
@@ -377,7 +393,7 @@ pub fn dns_view(app: &App, p: Pal) -> El<'_> {
                 .spacing(10)
                 .align_y(Alignment::Center),
             )
-            .padding(Padding::from([8, 20]))
+            .padding(Padding::from([6, PAD_X]))
             .style(row_style(p, i, blocked))
             .into()
         })
@@ -393,7 +409,8 @@ pub fn dns_view(app: &App, p: Pal) -> El<'_> {
             app.dns_filter,
             Message::DnsFilter,
             (shown, all.len()),
-            "Filtrer : nom, client, type (TXT…), réponse (NXDOMAIN…)",
+            "Filtrer : nom, client, type, réponse",
+            ExportKind::Dns,
         ),
         table(
             p,

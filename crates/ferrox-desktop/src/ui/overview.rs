@@ -1,17 +1,20 @@
-//! Vue d'ensemble : bandeau d'indicateurs, puis colonnes de cartes
-//! (domaines, clients, blocages récents, alertes).
+//! Vue d'ensemble : état des services, indicateurs, pouls du trafic, puis classements
+//! et fils d'activité (alertes, blocages).
 
-use super::chart::{Bars, Gauge};
-use super::widgets::{counter, empty_state, pill, section_title, vscroll, El, GAP};
+use super::chart::{Gauge, Pulse, Sparkline};
+use super::widgets::{
+    btn, caps, cell, divider, dot, empty_state, icon_btn, mono, panel_flush, ratio_bar,
+    severity_chip, vdivider, vscroll, El, Kind, GAP, PAD_X,
+};
 use crate::app::{App, Message, Page};
 use crate::fmt;
 use crate::icons::{icon, Ico};
 use crate::theme::{self, size, Pal, UI_BOLD, UI_HEAVY, UI_STRONG};
-use ferrox_core::event::{Action, Severity};
+use ferrox_core::event::Action;
 use iced::widget::{button, canvas, column, container, horizontal_space, row, text, Space};
 use iced::{Alignment, Color, Length, Padding};
 
-const PER_COLUMN: usize = 6;
+const ROWS: usize = 8;
 
 /// Couleur de catégorie : neutre, sauf menaces.
 pub fn category_color(p: Pal, cat: &str) -> Color {
@@ -21,353 +24,593 @@ pub fn category_color(p: Pal, cat: &str) -> Color {
     }
 }
 
-/// Chiffre clé du bandeau : carte avec valeur, libellé et lien.
-/// `highlight` la passe en couleur principale (comme la carte mise en avant de la référence).
-fn stat<'a>(p: Pal, value: String, label: &str, to: Page, highlight: bool) -> El<'a> {
-    let (fg, sub) = if highlight {
-        (p.on_accent, theme::mix(p.on_accent, p.accent, 0.9))
-    } else {
-        (p.text, p.muted)
+/// Un service du bandeau d'état.
+fn service<'a>(p: Pal, label: &str, state: Color, value: String) -> El<'a> {
+    container(
+        column![
+            text(label.to_string())
+                .size(size::CAPTION)
+                .font(UI_BOLD)
+                .color(p.faint),
+            row![
+                dot(state, 7),
+                text(value)
+                    .size(size::SMALL)
+                    .font(UI_BOLD)
+                    .color(p.text)
+                    .wrapping(iced::widget::text::Wrapping::None),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(4),
+    )
+    .padding(Padding::from([10, PAD_X]))
+    .width(Length::Fill)
+    .clip(true)
+    .into()
+}
+
+fn status_strip(app: &App, p: Pal) -> El<'_> {
+    let running = app.engine.is_some();
+    let info = app.engine.as_ref().map(|e| e.info());
+    let addr = |prefix: &str| -> Option<String> {
+        app.engine.as_ref().and_then(|e| {
+            e.listeners
+                .iter()
+                .find(|(n, _)| n.starts_with(prefix))
+                .map(|(_, a)| a.clone())
+        })
     };
-    // « 409.5 Ko » : chiffre en grand, unité plus petite, sur une seule ligne.
+    let on_off = |a: Option<String>, off: &str| match a {
+        Some(a) => (p.ok, a),
+        None if running => (p.faint, off.to_string()),
+        None => (p.faint, "arrêté".to_string()),
+    };
+    let (pc, pv) = on_off(addr("Proxy"), "désactivé");
+    let (dc, dv) = on_off(addr("DNS"), "désactivé");
+    let (ac, av) = on_off(addr("API"), "désactivée");
+    let (tc, tv) = match &info {
+        Some(i) if i.mitm => match i.ca_days_left {
+            Some(d) if d < 30 => (p.warn, format!("CA expire dans {d} j")),
+            _ => (p.inspect, "déchiffrement actif".to_string()),
+        },
+        _ => (p.faint, "tunnels seulement".to_string()),
+    };
+    let (lc, lv) = match info.as_ref().and_then(|i| i.lists_updated_ms) {
+        Some(t) => {
+            let age_h = (app.now - t) / 3_600_000;
+            let c = if age_h > 48 { p.warn } else { p.ok };
+            (
+                c,
+                format!(
+                    "{} · {}",
+                    fmt::count(app.filter_domains as u64),
+                    fmt::ago(t, app.now)
+                ),
+            )
+        }
+        None => (p.warn, "à télécharger".to_string()),
+    };
+    let (rc, rv) = match &info {
+        Some(i) if i.rules_error.is_some() => (p.danger, "fichier invalide".to_string()),
+        Some(i) => (p.ok, format!("{} actives", i.rules_loaded)),
+        None => (p.faint, "—".to_string()),
+    };
+    let items = [
+        ("Proxy", pc, pv, Page::Settings),
+        ("DNS", dc, dv, Page::Settings),
+        ("Interception TLS", tc, tv, Page::Settings),
+        ("Listes de blocage", lc, lv, Page::Filter),
+        ("Règles de détection", rc, rv, Page::Rules),
+        ("API et métriques", ac, av, Page::Settings),
+    ];
+    let mut r = row![].height(Length::Shrink);
+    for (k, (label, c, v, to)) in items.into_iter().enumerate() {
+        if k > 0 {
+            r = r.push(container(vdivider(p)).height(52));
+        }
+        r = r.push(
+            button(service(p, label, c, v))
+                .padding(0)
+                .width(Length::Fill)
+                .on_press(Message::Nav(to))
+                .style(theme::btn_row(p, false)),
+        );
+    }
+    container(r)
+        .width(Length::Fill)
+        .clip(true)
+        .style(theme::card(p))
+        .into()
+}
+
+/// Somme des secondes par paquets de `k` (mini-courbes).
+fn buckets(v: impl Iterator<Item = f32>, k: usize) -> Vec<f32> {
+    let all: Vec<f32> = v.collect();
+    all.chunks(k).map(|c| c.iter().sum()).collect()
+}
+
+fn kpi<'a>(
+    p: Pal,
+    label: &str,
+    value: String,
+    sub: String,
+    spark: Vec<f32>,
+    color: Color,
+    to: Page,
+) -> El<'a> {
     let (num, unit) = match value.rsplit_once(' ') {
-        Some((n, u)) => (n.to_string(), Some(u.to_string())),
-        None => (value, None),
+        Some((n, u)) if !u.chars().all(|c| c.is_ascii_digit()) => {
+            (n.to_string(), Some(u.to_string()))
+        }
+        _ => (value, None),
     };
     let mut figure = row![text(num)
         .size(size::DISPLAY)
         .font(UI_STRONG)
-        .color(fg)
+        .color(p.text)
         .wrapping(iced::widget::text::Wrapping::None)]
     .spacing(4)
     .align_y(Alignment::End);
     if let Some(u) = unit {
         figure = figure.push(
-            container(
-                text(u)
-                    .size(size::HEADING)
-                    .font(UI_HEAVY)
-                    .color(sub)
-                    .wrapping(iced::widget::text::Wrapping::None),
-            )
-            .padding(Padding::ZERO.bottom(4)),
+            container(text(u).size(size::BODY).font(UI_HEAVY).color(p.muted))
+                .padding(Padding::ZERO.bottom(4)),
         );
     }
-    container(
+    button(
         column![
-            text(label.to_string())
-                .size(size::SMALL)
-                .font(UI_BOLD)
-                .color(sub)
-                .wrapping(iced::widget::text::Wrapping::None),
-            Space::with_height(Length::Fill),
             row![
-                figure,
+                text(label.to_string())
+                    .size(size::SMALL)
+                    .font(UI_BOLD)
+                    .color(p.muted),
                 horizontal_space(),
-                button(icon(Ico::Arrow, 18.0, fg))
-                    .padding(6)
-                    .on_press(Message::Nav(to))
-                    .style(theme::btn_text(p)),
+                icon(Ico::Arrow, 13.0, p.faint),
             ]
-            .align_y(Alignment::End),
+            .align_y(Alignment::Center),
+            figure,
+            text(sub)
+                .size(size::CAPTION)
+                .color(p.faint)
+                .wrapping(iced::widget::text::Wrapping::None),
+            canvas(Sparkline {
+                values: spark,
+                color
+            })
+            .width(Length::Fill)
+            .height(28),
         ]
-        .height(Length::Fill),
+        .spacing(6),
     )
-    .padding(Padding::from([20, 22]))
-    .height(Length::Fill)
-    .width(Length::FillPortion(2))
-    .style(move |t| {
-        if highlight {
-            theme::card_inverted(p)(t)
-        } else {
-            theme::card(p)(t)
-        }
-    })
+    .padding(Padding::from([14, PAD_X]))
+    .width(Length::Fill)
+    .on_press(Message::Nav(to))
+    .style(theme::btn_row(p, false))
     .into()
 }
 
-/// En-tête de la vue d'ensemble (dans le bandeau beige).
-pub fn hero(app: &App, p: Pal) -> El<'_> {
+fn kpis(app: &App, p: Pal) -> El<'_> {
     let s = &app.snap;
     let t = s.totals;
-
-    // 12 intervalles de 10 s sur les 2 dernières minutes.
-    let mut solid = Vec::with_capacity(12);
-    let mut hatched = Vec::with_capacity(12);
-    let mut labels = Vec::with_capacity(12);
-    for (i, chunk) in s.series.chunks(10).enumerate() {
-        solid.push(chunk.iter().map(|x| x.requests as f32).sum());
-        hatched.push(chunk.iter().map(|x| x.dns as f32).sum());
-        let ago = (12 - i) * 10;
-        labels.push(match i {
-            0 | 4 | 8 => format!("-{ago} s"),
-            11 => "0 s".into(),
-            _ => String::new(),
-        });
-    }
-
-    let chart = column![
-        row![
-            text("Activité, par tranche de 10 s")
-                .size(size::HEADING)
-                .font(UI_HEAVY)
-                .color(p.text),
-            horizontal_space(),
-            legend(p, true, "Web"),
-            legend(p, false, "DNS"),
-        ]
-        .spacing(14)
-        .align_y(Alignment::Center),
-        canvas(Bars {
-            solid,
-            hatched,
-            labels,
-            pal: p
-        })
-        .width(Length::Fill)
-        .height(Length::Fill),
-    ]
-    .spacing(12)
-    .width(Length::FillPortion(5));
-
-    // Débit en temps réel, échelle adaptée au pic de la dernière minute.
-    let scale = app.rate.scale();
-    let gauge = container(
-        canvas(Gauge {
-            ratio: (app.rate.total() / scale) as f32,
-            value: fmt::rate(app.rate.total()),
-            caption: format!(
-                "\u{2191} {}   \u{2193} {}",
-                fmt::rate(app.rate.up),
-                fmt::rate(app.rate.down)
-            ),
-            min_label: "0".into(),
-            max_label: fmt::rate_round(scale),
-            pal: p,
-        })
-        .width(Length::Fixed(270.0))
-        .height(Length::Fixed(196.0)),
-    )
-    .width(Length::FillPortion(3))
-    .center_x(Length::FillPortion(3))
-    .center_y(Length::Fill);
-
+    let sec = &s.series;
+    let web = buckets(sec.iter().map(|x| x.requests as f32), 5);
+    let dns = buckets(sec.iter().map(|x| x.dns as f32), 5);
+    let blk = buckets(sec.iter().map(|x| x.blocked as f32), 5);
+    let bytes = buckets(sec.iter().map(|x| (x.bytes_up + x.bytes_down) as f32), 5);
+    let alerts = buckets(sec.iter().map(|x| x.alerts as f32), 5);
+    let total = t.requests + t.dns_queries;
+    let blocked = t.blocked + t.dns_blocked;
+    let rate_pct = if total > 0 {
+        blocked as f64 * 100.0 / total as f64
+    } else {
+        0.0
+    };
+    let cache_pct = if t.dns_queries > 0 {
+        t.dns_cached as f64 * 100.0 / t.dns_queries as f64
+    } else {
+        0.0
+    };
     let unseen = s
         .alerts
         .iter()
         .filter(|a| a.id > app.alerts_cleared_at)
         .count();
-    row![
-        chart,
-        gauge,
-        stat(
+    let sev = s.alerts_by_severity;
+    let cells = [
+        kpi(
             p,
-            fmt::count(unseen as u64),
-            "Alertes non lues",
-            Page::Alerts,
-            true,
-        ),
-        stat(
-            p,
-            fmt::bytes(t.live_bytes_up + t.live_bytes_down),
-            "Volume échangé",
+            "Requêtes web",
+            fmt::count(t.requests),
+            format!("{} actives en ce moment", t.active_connections),
+            web,
+            p.series,
             Page::Traffic,
-            false,
         ),
+        kpi(
+            p,
+            "Requêtes DNS",
+            fmt::count(t.dns_queries),
+            format!("{cache_pct:.0} % servies par le cache"),
+            dns,
+            p.muted,
+            Page::Dns,
+        ),
+        kpi(
+            p,
+            "Blocages",
+            fmt::count(blocked),
+            format!("{rate_pct:.1} % du trafic").replace('.', ","),
+            blk,
+            p.danger,
+            Page::Traffic,
+        ),
+        kpi(
+            p,
+            "Volume relayé",
+            fmt::bytes(t.live_bytes_up + t.live_bytes_down),
+            format!(
+                "↑ {}   ↓ {}",
+                fmt::bytes(t.live_bytes_up),
+                fmt::bytes(t.live_bytes_down)
+            ),
+            bytes,
+            p.inspect,
+            Page::Traffic,
+        ),
+        kpi(
+            p,
+            "Alertes non lues",
+            fmt::count(unseen as u64),
+            format!("{} critiques · {} hautes", sev[3], sev[2]),
+            alerts,
+            p.crit,
+            Page::Alerts,
+        ),
+    ];
+    let mut r = row![];
+    for (k, c) in cells.into_iter().enumerate() {
+        if k > 0 {
+            r = r.push(container(vdivider(p)).height(132));
+        }
+        r = r.push(c);
+    }
+    container(r)
+        .width(Length::Fill)
+        .clip(true)
+        .style(theme::card(p))
+        .into()
+}
+
+fn legend<'a>(p: Pal, color: Color, dashed: bool, label: &str) -> El<'a> {
+    let sw: El = if dashed {
+        row![
+            container(Space::new(5, 2)).style(theme::fill(color)),
+            container(Space::new(5, 2)).style(theme::fill(color)),
+        ]
+        .spacing(2)
+        .into()
+    } else {
+        container(Space::new(12, 2))
+            .style(theme::fill(color))
+            .into()
+    };
+    row![
+        sw,
+        text(label.to_string()).size(size::CAPTION).color(p.muted)
     ]
-    .spacing(20)
-    .height(Length::Fixed(200.0))
+    .spacing(6)
+    .align_y(Alignment::Center)
     .into()
 }
 
-fn legend<'a>(p: Pal, solid: bool, label: &str) -> El<'a> {
-    let sw: El = if solid {
-        container(Space::new(10, 10))
-            .style(theme::fill_round(p.series, 3.0))
-            .into()
-    } else {
-        container(Space::new(10, 10))
-            .style(move |_| container::Style {
-                border: iced::Border {
-                    color: p.muted,
-                    width: 1.0,
-                    radius: 2.0.into(),
-                },
-                ..Default::default()
-            })
-            .into()
-    };
-    row![sw, text(label.to_string()).size(size::SMALL).color(p.muted)]
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .into()
-}
-
-/// Carte de type « kanban » : titre, description, pied avec puce et méta-données.
-pub struct CardSpec<'a> {
-    pub title: String,
-    pub desc: String,
-    pub time: String,
-    pub meta: Vec<(Ico, String)>,
-    pub action: Option<(Ico, Message)>,
-    pub inverted: bool,
-    pub soft: bool,
-    pub accent: Option<Color>,
-    pub extra: Option<El<'a>>,
-}
-
-pub fn kcard<'a>(p: Pal, c: CardSpec<'a>) -> El<'a> {
-    let (fg, sub, border) = if c.inverted {
-        (
-            p.on_accent,
-            theme::mix(p.on_accent, p.accent, 0.9),
-            theme::mix(p.on_accent, p.accent, 0.5),
-        )
-    } else {
-        (p.text, p.muted, p.line_strong)
-    };
-    let mut head = row![].spacing(8).align_y(Alignment::Center);
-    if let Some(col) = c.accent {
-        // Sur la carte jaune, le point prend la couleur du texte pour rester visible.
-        let col = if c.inverted { p.on_accent } else { col };
-        head = head.push(container(Space::new(8, 8)).style(theme::fill_round(col, 4.0)));
-    }
-    head = head
-        .push(
-            text(c.title)
-                .size(size::HEADING)
-                .font(UI_HEAVY)
-                .color(fg)
-                .wrapping(iced::widget::text::Wrapping::None)
-                .width(Length::Fill),
-        )
-        .height(28);
-    if let Some((ico, msg)) = c.action {
-        head = head.push(
-            button(icon(ico, 16.0, sub))
-                .padding(5)
-                .on_press(msg)
-                .style(theme::btn_icon(p)),
-        );
-    }
-    let mut meta = row![].spacing(12).align_y(Alignment::Center);
-    for (ico, v) in c.meta {
-        meta = meta.push(
-            row![icon(ico, 14.0, fg), text(v).size(size::CAPTION).color(fg)]
-                .spacing(5)
-                .align_y(Alignment::Center),
-        );
-    }
-    let mut body = column![head, text(c.desc).size(size::SMALL).color(sub)].spacing(8);
-    if let Some(x) = c.extra {
-        body = body.push(x);
-    }
-    body = body.push(Space::with_height(4)).push(
-        row![
-            pill(Ico::Clock, c.time, sub, border),
-            horizontal_space(),
-            meta
-        ]
-        .align_y(Alignment::Center),
-    );
-    container(body)
-        .padding(Padding::from([18, 20]))
-        .width(Length::Fill)
-        .style(move |t| {
-            if c.inverted {
-                theme::card_inverted(p)(t)
-            } else if c.soft {
-                theme::card_soft(p)(t)
-            } else {
-                theme::card(p)(t)
-            }
-        })
-        .into()
-}
-
-pub fn kcolumn<'a>(p: Pal, title: &str, count: usize, cards: Vec<El<'a>>, empty: El<'a>) -> El<'a> {
-    let mut col = column![row![
-        section_title(title, p),
-        horizontal_space(),
-        counter(p, count)
-    ]
-    .align_y(Alignment::Center)
-    .height(40)]
-    .spacing(12)
-    .width(Length::FillPortion(1));
-    if cards.is_empty() {
-        col = col.push(container(empty).style(theme::card(p)));
-    }
-    for c in cards {
-        col = col.push(c);
-    }
-    col.into()
-}
-
-pub fn view(app: &App, p: Pal) -> El<'_> {
+fn pulse(app: &App, p: Pal) -> El<'_> {
     let s = &app.snap;
-    let now = app.now;
+    let chart = canvas(Pulse {
+        web: s.series.iter().map(|x| x.requests as f32).collect(),
+        dns: s.series.iter().map(|x| x.dns as f32).collect(),
+        blocked: s.series.iter().map(|x| x.blocked as f32).collect(),
+        pal: p,
+    })
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let legend = row![
+        legend(p, p.series, false, "Web"),
+        legend(p, p.muted, true, "DNS"),
+        legend(p, p.danger, false, "Blocages"),
+    ]
+    .spacing(14)
+    .align_y(Alignment::Center);
+    panel_flush(
+        p,
+        "Pouls du trafic",
+        Some("requêtes par seconde, 2 dernières minutes".into()),
+        Some(legend.into()),
+        container(chart)
+            .padding(Padding::from([12, PAD_X]).bottom(10))
+            .height(Length::Fill)
+            .into(),
+    )
+}
 
-    let domains: Vec<El> = s
-        .top_domains
-        .iter()
-        .take(PER_COLUMN)
-        .map(|d| {
-            kcard(
-                p,
-                CardSpec {
-                    title: d.domain.clone(),
-                    desc: format!(
-                        "{} requêtes · {}",
-                        fmt::count(d.requests),
-                        fmt::bytes(d.bytes)
+fn throughput(app: &App, p: Pal) -> El<'_> {
+    let scale = app.rate.scale();
+    let gauge = canvas(Gauge {
+        ratio: (app.rate.total() / scale) as f32,
+        value: fmt::rate(app.rate.total()),
+        caption: format!(
+            "\u{2191} {}   \u{2193} {}",
+            fmt::rate(app.rate.up),
+            fmt::rate(app.rate.down)
+        ),
+        min_label: "0".into(),
+        max_label: fmt::rate_round(scale),
+        pal: p,
+    })
+    .width(Length::Fixed(250.0))
+    .height(Length::Fixed(176.0));
+    panel_flush(
+        p,
+        "Débit",
+        Some("échelle sur la dernière minute".into()),
+        None,
+        container(gauge)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into(),
+    )
+}
+
+fn header_row<'a>(cols: Vec<(El<'a>, Length)>) -> El<'a> {
+    let mut r = row![].spacing(10).align_y(Alignment::Center);
+    for (c, w) in cols {
+        r = r.push(cell(c, w));
+    }
+    container(r).padding(Padding::from([7, PAD_X])).into()
+}
+
+fn domains(app: &App, p: Pal) -> El<'_> {
+    let s = &app.snap;
+    let max = s.top_domains.first().map_or(1, |d| d.requests.max(1));
+    let mut body = column![header_row(vec![
+        (caps("Domaine", p).into(), Length::Fill),
+        (caps("Requêtes", p).into(), Length::Fixed(140.0)),
+        (caps("Volume", p).into(), Length::Fixed(70.0)),
+        (Space::new(0, 0).into(), Length::Fixed(26.0)),
+    ])];
+    if s.top_domains.is_empty() {
+        body = body.push(divider(p)).push(empty_state(
+            p,
+            Ico::Globe,
+            "Pas encore de trafic",
+            "Réglez le navigateur sur le proxy pour voir les domaines contactés.",
+        ));
+    }
+    for d in s.top_domains.iter().take(ROWS) {
+        let blocked = d.blocked > 0 && d.blocked == d.requests;
+        body = body.push(divider(p)).push(
+            container(
+                row![
+                    cell(
+                        row![
+                            if blocked {
+                                icon(Ico::Close, 13.0, p.danger)
+                            } else {
+                                icon(Ico::Globe, 13.0, p.faint)
+                            },
+                            mono(
+                                fmt::truncate(&d.domain, 40),
+                                size::BODY,
+                                if blocked { p.muted } else { p.text }
+                            ),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        Length::Fill
                     ),
-                    time: fmt::ago(d.last_ts, now),
-                    meta: vec![(Ico::Host, d.clients.to_string())],
-                    action: Some((Ico::Filter, Message::QuickBlock(d.domain.clone()))),
-                    inverted: false,
-                    soft: d.blocked == d.requests && d.blocked > 0,
-                    accent: None,
-                    extra: None,
-                },
-            )
-        })
-        .collect();
-
-    let clients: Vec<El> = s
-        .top_clients
-        .iter()
-        .take(PER_COLUMN)
-        .map(|c| {
-            kcard(
-                p,
-                CardSpec {
-                    title: c.client.to_string(),
-                    desc: format!(
-                        "{} requêtes web · {} DNS\nenvoyé {} · reçu {}",
-                        fmt::count(c.requests),
-                        fmt::count(c.dns),
-                        fmt::bytes(c.bytes_up),
-                        fmt::bytes(c.bytes_down)
+                    cell(
+                        row![
+                            container(mono(fmt::count(d.requests), size::SMALL, p.text)).width(44),
+                            ratio_bar(
+                                p,
+                                d.requests as f32 / max as f32,
+                                if blocked { p.danger } else { p.series }
+                            ),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        Length::Fixed(140.0)
                     ),
-                    time: fmt::ago(c.last_ts, now),
-                    meta: vec![
-                        (Ico::Filter, c.blocked.to_string()),
-                        (Ico::Alert, c.alerts.to_string()),
-                    ],
-                    action: None,
-                    inverted: false,
-                    soft: false,
-                    accent: None,
-                    extra: None,
-                },
+                    cell(
+                        mono(fmt::bytes(d.bytes), size::SMALL, p.muted),
+                        Length::Fixed(70.0)
+                    ),
+                    if blocked {
+                        El::from(Space::new(26, 26))
+                    } else {
+                        icon_btn(
+                            p,
+                            Ico::Filter,
+                            p.faint,
+                            Message::QuickBlock(d.domain.clone()),
+                        )
+                    },
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
             )
-        })
-        .collect();
+            .padding(Padding::from([5, PAD_X])),
+        );
+    }
+    panel_flush(
+        p,
+        "Domaines les plus contactés",
+        None,
+        Some(btn(
+            p,
+            "Trafic",
+            Some(Ico::Arrow),
+            Kind::Text,
+            Some(Message::Nav(Page::Traffic)),
+        )),
+        body.into(),
+    )
+}
 
-    // Blocages récents (web et DNS), un par hôte.
+fn clients(app: &App, p: Pal) -> El<'_> {
+    let s = &app.snap;
+    let vol = |c: &ferrox_core::stats::ClientStat| c.bytes_up + c.bytes_down;
+    let max = s.top_clients.iter().map(vol).max().unwrap_or(1).max(1);
+    let mut body = column![header_row(vec![
+        (caps("Client", p).into(), Length::Fill),
+        (caps("Web", p).into(), Length::Fixed(56.0)),
+        (caps("DNS", p).into(), Length::Fixed(56.0)),
+        (caps("Volume", p).into(), Length::Fixed(140.0)),
+        (caps("Alertes", p).into(), Length::Fixed(52.0)),
+    ])];
+    if s.top_clients.is_empty() {
+        body = body.push(divider(p)).push(empty_state(
+            p,
+            Ico::Host,
+            "Aucun client",
+            "Les postes qui utilisent Ferrox apparaîtront ici.",
+        ));
+    }
+    for c in s.top_clients.iter().take(ROWS) {
+        body = body.push(divider(p)).push(
+            container(
+                row![
+                    cell(
+                        row![
+                            icon(Ico::Host, 13.0, p.faint),
+                            mono(c.client, size::BODY, p.text)
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        Length::Fill
+                    ),
+                    cell(
+                        mono(fmt::count(c.requests), size::SMALL, p.muted),
+                        Length::Fixed(56.0)
+                    ),
+                    cell(
+                        mono(fmt::count(c.dns), size::SMALL, p.muted),
+                        Length::Fixed(56.0)
+                    ),
+                    cell(
+                        row![
+                            container(mono(fmt::bytes(vol(c)), size::SMALL, p.text)).width(62),
+                            ratio_bar(p, vol(c) as f32 / max as f32, p.inspect),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        Length::Fixed(140.0)
+                    ),
+                    cell(
+                        if c.alerts > 0 {
+                            mono(c.alerts, size::SMALL, p.danger)
+                        } else {
+                            mono("0", size::SMALL, p.faint)
+                        },
+                        Length::Fixed(52.0)
+                    ),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([8, PAD_X])),
+        );
+    }
+    panel_flush(
+        p,
+        "Clients",
+        Some(format!("{} vus", s.top_clients.len())),
+        None,
+        body.into(),
+    )
+}
+
+fn alerts_feed(app: &App, p: Pal) -> El<'_> {
+    let s = &app.snap;
+    let mut body = column![];
+    if s.alerts.is_empty() {
+        body = body.push(empty_state(
+            p,
+            Ico::Shield,
+            "Aucune alerte",
+            "Le trafic observé est conforme aux règles.",
+        ));
+    }
+    for (k, a) in s.alerts.iter().rev().take(ROWS).enumerate() {
+        if k > 0 {
+            body = body.push(divider(p));
+        }
+        let unread = a.id > app.alerts_cleared_at;
+        let title = a
+            .rule_name
+            .clone()
+            .unwrap_or_else(|| a.kind.label().to_string());
+        body = body.push(
+            button(
+                row![
+                    container(Space::new(3, Length::Fill))
+                        .height(38)
+                        .style(theme::fill_round(p.severity(a.severity), 2.0)),
+                    column![
+                        row![
+                            text(title)
+                                .size(size::BODY)
+                                .font(if unread { UI_HEAVY } else { UI_BOLD })
+                                .color(p.text),
+                            horizontal_space(),
+                            mono(fmt::clock(a.ts), size::CAPTION, p.faint),
+                        ]
+                        .align_y(Alignment::Center),
+                        row![
+                            severity_chip(p, a.severity),
+                            mono(
+                                fmt::truncate(&format!("{} → {}", a.client, a.target), 46),
+                                size::SMALL,
+                                p.muted
+                            ),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    ]
+                    .spacing(5)
+                    .width(Length::Fill),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([9, PAD_X]))
+            .width(Length::Fill)
+            .on_press(Message::SelectAlert(a.id))
+            .style(theme::btn_row(p, false)),
+        );
+    }
+    panel_flush(
+        p,
+        "Alertes récentes",
+        Some(format!("{} au total", s.totals.alerts)),
+        Some(btn(
+            p,
+            "Tout voir",
+            Some(Ico::Arrow),
+            Kind::Text,
+            Some(Message::Nav(Page::Alerts)),
+        )),
+        body.into(),
+    )
+}
+
+fn blocks_feed(app: &App, p: Pal) -> El<'_> {
+    let s = &app.snap;
     let mut seen = std::collections::HashSet::new();
-    let mut blocks: Vec<(i64, String, String, String, String)> = s
+    let mut blocks: Vec<(i64, String, String, String, bool)> = s
         .recent_http
         .iter()
         .filter(|e| e.action == Action::Block)
@@ -377,7 +620,7 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
                 e.host.clone(),
                 e.reason.clone().unwrap_or_default(),
                 e.category.clone().unwrap_or_default(),
-                e.client.to_string(),
+                false,
             )
         })
         .chain(
@@ -390,103 +633,85 @@ pub fn view(app: &App, p: Pal) -> El<'_> {
                         e.qname.clone(),
                         e.reason.clone().unwrap_or_default(),
                         e.category.clone().unwrap_or_default(),
-                        e.client.to_string(),
+                        true,
                     )
                 }),
         )
         .collect();
     blocks.sort_by_key(|b| std::cmp::Reverse(b.0));
     blocks.retain(|b| seen.insert(b.1.clone()));
-    let n_blocks = blocks.len();
-    let blocks: Vec<El> = blocks
-        .into_iter()
-        .take(PER_COLUMN)
-        .map(|(ts, host, reason, cat, client)| {
-            let threat = category_color(p, &cat) == p.danger;
-            kcard(
-                p,
-                CardSpec {
-                    title: host,
-                    desc: reason,
-                    time: fmt::clock(ts),
-                    meta: vec![(Ico::Host, client)],
-                    action: None,
-                    inverted: false,
-                    soft: true,
-                    accent: threat.then_some(p.danger),
-                    extra: None,
-                },
+    let mut body = column![];
+    if blocks.is_empty() {
+        body = body.push(empty_state(
+            p,
+            Ico::Filter,
+            "Aucun blocage",
+            "Rien n'a été filtré depuis le démarrage.",
+        ));
+    }
+    for (k, (ts, host, reason, cat, dns)) in blocks.iter().take(ROWS).enumerate() {
+        if k > 0 {
+            body = body.push(divider(p));
+        }
+        let cc = category_color(p, cat);
+        body = body.push(
+            container(
+                row![
+                    icon(if *dns { Ico::Dns } else { Ico::Traffic }, 14.0, p.faint),
+                    column![
+                        mono(fmt::truncate(host, 44), size::BODY, p.text),
+                        text(fmt::truncate(reason, 60))
+                            .size(size::SMALL)
+                            .color(p.muted),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
+                    if cat.is_empty() {
+                        El::from(Space::new(0, 0))
+                    } else {
+                        super::widgets::chip(p, cat, cc)
+                    },
+                    mono(fmt::clock(*ts), size::CAPTION, p.faint),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
             )
-        })
-        .collect();
+            .padding(Padding::from([8, PAD_X])),
+        );
+    }
+    panel_flush(
+        p,
+        "Blocages récents",
+        Some(format!("{} hôtes", blocks.len())),
+        None,
+        body.into(),
+    )
+}
 
-    // Alertes : la plus récente non lue est mise en avant.
-    let newest_unseen = s
-        .alerts
-        .iter()
-        .rev()
-        .find(|a| a.id > app.alerts_cleared_at)
-        .map(|a| a.id);
-    let alerts: Vec<El> = s
-        .alerts
-        .iter()
-        .rev()
-        .take(PER_COLUMN)
-        .map(|a| {
-            kcard(
-                p,
-                CardSpec {
-                    title: a.kind.label().into(),
-                    desc: fmt::truncate(&a.detail, 90),
-                    time: fmt::clock(a.ts),
-                    meta: vec![(Ico::Host, a.client.to_string())],
-                    action: None,
-                    inverted: Some(a.id) == newest_unseen,
-                    soft: a.id <= app.alerts_cleared_at,
-                    accent: (a.severity >= Severity::Medium).then(|| p.severity(a.severity)),
-                    extra: None,
-                },
-            )
-        })
-        .collect();
-
+pub fn view(app: &App, p: Pal) -> El<'_> {
     vscroll(
         p,
-        row![
-            kcolumn(
-                p,
-                "Domaines",
-                s.top_domains.len(),
-                domains,
-                empty_state(
-                    p,
-                    Ico::Globe,
-                    "Pas encore de trafic",
-                    "Configurez un client sur le proxy."
-                )
-            ),
-            kcolumn(
-                p,
-                "Clients",
-                s.top_clients.len(),
-                clients,
-                empty_state(p, Ico::Host, "Aucun client", "Les postes apparaîtront ici.")
-            ),
-            kcolumn(
-                p,
-                "Blocages",
-                n_blocks,
-                blocks,
-                empty_state(p, Ico::Filter, "Aucun blocage", "Rien n'a été filtré.")
-            ),
-            kcolumn(
-                p,
-                "Alertes",
-                s.alerts.len(),
-                alerts,
-                empty_state(p, Ico::Check, "Aucune alerte", "Le trafic est conforme.")
-            ),
+        column![
+            status_strip(app, p),
+            kpis(app, p),
+            row![
+                container(pulse(app, p)).width(Length::FillPortion(3)),
+                container(throughput(app, p)).width(Length::Fixed(300.0)),
+            ]
+            .spacing(GAP)
+            .height(264),
+            row![
+                container(domains(app, p)).width(Length::FillPortion(1)),
+                container(clients(app, p)).width(Length::FillPortion(1)),
+            ]
+            .spacing(GAP),
+            row![
+                container(alerts_feed(app, p)).width(Length::FillPortion(1)),
+                container(blocks_feed(app, p)).width(Length::FillPortion(1)),
+            ]
+            .spacing(GAP),
         ]
-        .spacing(GAP + 4),
+        .spacing(GAP)
+        .padding(Padding::ZERO.right(8)),
     )
 }
