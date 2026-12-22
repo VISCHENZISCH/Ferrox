@@ -1,6 +1,6 @@
 (() => {
   const PAGES = {
-    overview: { title: "Vue d'ensemble", sub: "Ce qui traverse le réseau, en direct" },
+    overview: { title: "Proxy & DNS Ferrox", sub: "Surveillance réseau en direct" },
     traffic: { title: "Trafic web", sub: "Requêtes HTTP et HTTPS vues par le proxy" },
     dns: { title: "DNS", sub: "Requêtes de noms reçues par le résolveur" },
     alerts: { title: "Alertes", sub: "Comportements suspects détectés" },
@@ -176,42 +176,82 @@
   }
   applyIcons();
 
-  function renderStatusStrip(st) {
-    const findListener = (prefix) => (st?.listeners || []).find(([k]) => k.startsWith(prefix))?.[1];
-    const proxyAddr = findListener("Proxy");
-    const dnsAddr = findListener("DNS");
-    const apiAddr = findListener("API");
-    const tls = st?.mitm
-      ? (st.ca_days_left != null && st.ca_days_left < 30 ? ["warn", `CA expire dans ${st.ca_days_left} j`] : ["inspect", "déchiffrement actif"])
-      : ["faint", "tunnels seulement"];
-    const lists = st?.lists_updated_ms
-      ? ["ok", `${fmtNum(st.filter_domains)} domaines`]
-      : ["warn", "à télécharger"];
-    const rules = st?.rules_error
-      ? ["danger", "fichier invalide"]
-      : ["ok", `${st?.rules_loaded ?? 0} actives`];
+  function fmtCompact(n) {
+    const v = Number(n || 0);
+    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2).replace(".", ",")}M`;
+    if (v >= 1_000) return `${(v / 1_000).toFixed(2).replace(".", ",")}K`;
+    return String(v);
+  }
 
-    const items = [
-      ["Proxy", proxyAddr ? "ok" : "faint", proxyAddr || "désactivé", "settings", "svc-indigo", "server"],
-      ["DNS", dnsAddr ? "ok" : "faint", dnsAddr || "désactivé", "settings", "svc-blue", "dns"],
-      ["Interception TLS", tls[0], tls[1], "settings", "svc-green", "shield"],
-      ["Listes de blocage", lists[0], lists[1], "filter", "svc-amber", "filter"],
-      ["Règles de détection", rules[0], rules[1], "rules", "svc-cyan", "rules"],
-      ["API et métriques", apiAddr ? "ok" : "faint", apiAddr || "désactivée", "settings", "svc-violet", "chart"],
-    ];
+  function smoothPath(pts) {
+    if (!pts.length) return "";
+    if (pts.length === 1) return `M ${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    let d = `M ${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
+      const cp1y = p1[1] + (p2[1] - p0[1]) / 6;
+      const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
+      const cp2y = p2[1] - (p3[1] - p1[1]) / 6;
+      d += ` C ${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+    }
+    return d;
+  }
+
+  function renderDualWaveChart(points) {
+    if (!points || points.length < 2) {
+      return `<div class="muted small" style="padding:56px 0;text-align:center;">En attente de trafic…</div>`;
+    }
+    const w = 440, h = 170, topPad = 18, botPad = 0;
+    const maxV = Math.max(2, ...points.map((p) => Math.max(Number(p.requests || 0), Number(p.dns || 0))));
+    const stepX = w / (points.length - 1);
+    const toY = (v) => (h - botPad - 8) - ((v / maxV) * (h - topPad - botPad - 12));
+
+    const ptsReq = points.map((p, i) => [i * stepX, toY(Number(p.requests || 0))]);
+    const ptsDns = points.map((p, i) => [i * stepX, toY(Number(p.dns || 0))]);
+    const ptsBlk = points.map((p, i) => [i * stepX, toY(Number(p.blocked || 0))]);
+
+    const lineReq = smoothPath(ptsReq);
+    const lineDns = smoothPath(ptsDns);
+    const lineBlk = smoothPath(ptsBlk);
+    const areaOf = (line) => `${line} L ${w},${h} L 0,${h} Z`;
+
+    let peakIdx = 0;
+    for (let i = 1; i < ptsReq.length; i++) {
+      if (ptsReq[i][1] < ptsReq[peakIdx][1]) peakIdx = i;
+    }
+    const peak = ptsReq[peakIdx];
 
     return `
-      <div class="status-strip">
-        ${items.map(([lbl, dotCls, val, to, themeCls, ico]) => `
-          <button class="service-item ${themeCls}" data-jump="${to}">
-            <span class="service-orb"><span class="ico" data-ico="${ico}"></span></span>
-            <div class="service-meta">
-              <div class="service-label">${esc(lbl)}</div>
-              <div class="service-val"><span class="dot ${dotCls}"></span><span>${esc(val)}</span></div>
-            </div>
-          </button>
-        `).join("")}
-      </div>
+      <svg viewBox="0 0 ${w} ${h}" class="wave-chart" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="gSky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#CBE5F6" stop-opacity="0.5"/>
+            <stop offset="65%" stop-color="#CBE5F6" stop-opacity="0.14"/>
+            <stop offset="100%" stop-color="#CBE5F6" stop-opacity="0.02"/>
+          </linearGradient>
+          <linearGradient id="gBut" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#FCE8A6" stop-opacity="0.46"/>
+            <stop offset="70%" stop-color="#FCE8A6" stop-opacity="0.1"/>
+            <stop offset="100%" stop-color="#FCE8A6" stop-opacity="0.0"/>
+          </linearGradient>
+          <linearGradient id="gSage" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+            <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.01"/>
+          </linearGradient>
+        </defs>
+        <path fill="url(#gBut)" d="${areaOf(lineDns)}" />
+        <path fill="none" stroke="#FCE8A6" stroke-opacity="0.85" stroke-width="1.6" d="${lineDns}" />
+        <path fill="url(#gSky)" d="${areaOf(lineReq)}" />
+        <path fill="none" stroke="#CBE5F6" stroke-width="2" d="${lineReq}" />
+        <path fill="url(#gSage)" d="${areaOf(lineBlk)}" />
+        <line x1="${peak[0].toFixed(1)}" y1="${peak[1].toFixed(1)}" x2="${peak[0].toFixed(1)}" y2="${h}" stroke="#CBE5F6" stroke-opacity="0.28" stroke-dasharray="3 3" />
+        <circle cx="${peak[0].toFixed(1)}" cy="${peak[1].toFixed(1)}" r="8" fill="#CBE5F6" fill-opacity="0.2" />
+        <circle cx="${peak[0].toFixed(1)}" cy="${peak[1].toFixed(1)}" r="4.5" fill="#161619" stroke="#CBE5F6" stroke-width="2.5" />
+      </svg>
     `;
   }
 
@@ -220,79 +260,205 @@
     const st = state.status;
     if (!s) return `<div class="card muted">Chargement des métriques…</div>`;
     const t = s.totals;
-    const blockPct = t.requests ? ((t.blocked / t.requests) * 100).toFixed(1) : "0.0";
-    const cachePct = t.dns_queries ? ((t.dns_cached / t.dns_queries) * 100).toFixed(1) : "0.0";
+    const allowed = Math.max(0, t.requests - t.blocked);
+    const domains = (s.top_domains || []).slice(0, 3);
+    const clients = (s.top_clients || []).slice(0, 6);
+    const maxClientReq = Math.max(1, ...clients.map((c) => c.requests || 0));
+    const alerts = (s.alerts || []).slice(-2).reverse();
+    const feed = (s.recent_http || []).slice(-2).reverse();
+
+    const findListener = (prefix) => (st?.listeners || []).find(([k]) => k.startsWith(prefix))?.[1];
+    const svcBars = [
+      ["Proxy", Boolean(findListener("Proxy")), "sky", 96, "settings"],
+      ["DNS", Boolean(findListener("DNS")), "sage", 122, "settings"],
+      ["TLS", Boolean(st?.mitm), "butter", st?.mitm ? 148 : 88, "settings"],
+      ["Listes", (st?.filter_domains || 0) > 0, "sage", 136, "filter"],
+      ["Règles", !st?.rules_error, "butter", 104, "rules"],
+      ["API", Boolean(findListener("API")), "sky", findListener("API") ? 116 : 74, "settings"],
+    ];
 
     return `
-      ${renderStatusStrip(st)}
+      <div class="bento-grid">
+        <!-- Card 1: Trafic temps réel -->
+        <div class="bento-card">
+          <div class="bento-head">
+            <div class="bento-title-wrap"><h3 class="bento-title">Trafic temps réel</h3></div>
+            <div class="bento-head-right">
+              <span class="pill-tag">${s.series.length} s</span>
+              <button class="circle-btn light sm" data-jump="traffic" title="Trafic web">
+                <span class="ico ico-sm" data-ico="traffic"></span>
+              </button>
+            </div>
+          </div>
+          <div class="mini-stats-3">
+            <div>
+              <div class="mini-stat-lbl"><span class="dot-sky"></span>Autorisées</div>
+              <div class="mini-stat-val">${fmtCompact(allowed)}</div>
+            </div>
+            <div>
+              <div class="mini-stat-lbl"><span class="dot-butter"></span>Bloquées</div>
+              <div class="mini-stat-val">${fmtCompact(t.blocked)}</div>
+            </div>
+            <div>
+              <div class="mini-stat-lbl"><span class="dot-muted"></span>Actives</div>
+              <div class="mini-stat-val">${fmtCompact(t.active_connections)}</div>
+            </div>
+          </div>
+          <div class="wave-wrap">${renderDualWaveChart(s.series)}</div>
+          <button class="bento-corner-btn" data-jump="traffic" title="Voir tout le trafic">↗</button>
+        </div>
 
-      <div class="grid-4">
-        <div class="card">
-          <div class="kpi-label">Requêtes Web</div>
-          <div class="kpi-value">${fmtNum(t.requests)}</div>
-          <div class="kpi-sub">${fmtNum(t.blocked)} bloquées (${blockPct}%)</div>
+        <!-- Card 2: Domaines (Sage pastel + stepped white pillars) -->
+        <div class="bento-card sage">
+          <div class="bento-head">
+            <div class="bento-title-wrap">
+              <h3 class="bento-title">Domaines</h3>
+              <span class="count-pill">${(s.top_domains || []).length}</span>
+            </div>
+            <div class="bento-head-right">
+              <span class="pill-tag">Top 3</span>
+              <button class="circle-btn dark sm" data-jump="filter" title="Gérer le filtrage">+</button>
+            </div>
+          </div>
+          <div class="pillars-row">
+            ${[0, 1, 2].map((i) => {
+              const d = domains[i];
+              return `
+                <div class="pillar-col">
+                  <div class="pillar-meta">
+                    <div class="pillar-domain">${d ? esc(d.domain) : "—"}</div>
+                    <div class="pillar-val">${d ? fmtCompact(d.requests) : "0"} <span class="pillar-arrow">↗</span></div>
+                  </div>
+                  <div class="pillar-block h${i + 1}"></div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+          <button class="bento-corner-btn" data-jump="filter" title="Filtrage">↗</button>
         </div>
-        <div class="card">
-          <div class="kpi-label">Débit temps réel</div>
-          <div class="kpi-value">${fmtBytes(state.rateDown)}/s</div>
-          <div class="kpi-sub">↑ ${fmtBytes(state.rateUp)}/s · ${fmtNum(t.active_connections)} actives</div>
-        </div>
-        <div class="card">
-          <div class="kpi-label">Requêtes DNS</div>
-          <div class="kpi-value">${fmtNum(t.dns_queries)}</div>
-          <div class="kpi-sub">${fmtNum(t.dns_blocked)} bloquées · ${cachePct}% cache</div>
-        </div>
-        <div class="card">
-          <div class="kpi-label">Alertes</div>
-          <div class="kpi-value">${fmtNum(t.alerts)}</div>
-          <div class="kpi-sub">Volume : ↓ ${fmtBytes(t.bytes_down)} / ↑ ${fmtBytes(t.bytes_up)}</div>
-        </div>
-      </div>
 
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Pouls du trafic (requêtes / bloquées)</h3>
-          <span class="muted small">${s.series.length} s</span>
+        <!-- Card 3: Clients & Bande passante -->
+        <div class="bento-card">
+          <div class="bento-head">
+            <div class="bento-title-wrap"><h3 class="bento-title">Clients</h3></div>
+            <div style="text-align:right;">
+              <div style="font-size:15.5px;font-weight:600;font-variant-numeric:tabular-nums;">${fmtBytes(t.bytes_down + t.bytes_up)}</div>
+              <div style="font-size:11px;color:var(--ok);">↑ ${fmtBytes(state.rateUp)}/s · ↓ ${fmtBytes(state.rateDown)}/s</div>
+            </div>
+          </div>
+          <div class="avatar-strip">
+            <div class="avatars">
+              ${clients.map((c, idx) => `<span class="avatar-circle c${(idx % 4) + 1}" title="${esc(c.client)}">${esc(String(c.client).split(".").pop() || "?")}</span>`).join("") || `<span class="muted small">Aucun client actif</span>`}
+            </div>
+            <button class="pill-tag" data-jump="traffic">Voir</button>
+          </div>
+          <div class="bw-bars">
+            ${clients.slice(0, 2).map((c, idx) => {
+              const pct = Math.max(22, Math.round(((c.requests || 0) / maxClientReq) * 100));
+              return `
+                <div>
+                  <div class="bw-item-top">
+                    <span class="bw-name mono">${esc(c.client)}</span>
+                    <span class="bw-val">${fmtCompact(c.requests)} <span class="muted small">req</span></span>
+                  </div>
+                  <div class="bw-track"><div class="bw-fill ${idx === 0 ? "sky" : "sage"}" style="width:${pct}%;"></div></div>
+                </div>
+              `;
+            }).join("") || `<div class="muted small">En attente de clients…</div>`}
+          </div>
+          <button class="bento-corner-btn" data-jump="traffic" title="Clients">↗</button>
         </div>
-        ${renderChart(s.series, "requests", "blocked")}
-      </div>
 
-      <div class="grid-2">
-        <div class="card-flush">
-          <div class="card-flush-head"><h3 class="card-title">Principaux domaines</h3></div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Domaine</th><th>Req.</th><th>Bloq.</th><th>Volume</th></tr></thead>
-              <tbody>
-                ${(s.top_domains || []).map((d) => `
-                  <tr>
-                    <td class="mono">${esc(d.domain)}</td>
-                    <td class="mono">${fmtNum(d.requests)}</td>
-                    <td class="mono">${fmtNum(d.blocked)}</td>
-                    <td class="mono">${fmtBytes(d.bytes)}</td>
-                  </tr>
-                `).join("") || `<tr><td colspan="4" class="muted">Aucun domaine</td></tr>`}
-              </tbody>
-            </table>
+        <!-- Card 4: Alertes (Butter pastel with subtle dot pattern) -->
+        <div class="bento-card butter">
+          <div class="bento-head">
+            <div class="bento-title-wrap"><h3 class="bento-title">Alertes</h3></div>
+            <div class="bento-head-right">
+              <span class="pill-tag solid">${fmtNum(t.alerts)} total</span>
+              <button class="circle-btn light sm" data-jump="alerts" title="Voir les alertes">↗</button>
+            </div>
+          </div>
+          <div class="alert-avatar-row">
+            ${(s.alerts || []).slice(-4).reverse().map((a) => `<span class="alert-dot-avatar" title="${esc(a.kind)}">${esc((a.severity || "!").slice(0, 1).toUpperCase())}</span>`).join("")}
+            <span class="alert-dot-avatar plus">+</span>
+          </div>
+          <div class="alert-list">
+            ${alerts.map((a) => `
+              <div class="alert-row">
+                <span class="alert-icon">${esc((a.severity || "!").slice(0, 1).toUpperCase())}</span>
+                <div style="min-width:0;">
+                  <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.rule_name || a.kind)}</div>
+                  <div class="bento-sub small mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.target)}</div>
+                </div>
+                <div style="text-align:right;">
+                  <div class="bento-sub" style="font-size:10.5px;">Client</div>
+                  <div class="mono small" style="font-weight:600;">${esc(a.client)}</div>
+                </div>
+                <div style="text-align:right;">
+                  <div class="bento-sub" style="font-size:10.5px;">Score</div>
+                  <div class="mono small" style="font-weight:600;">${Math.round((a.score || 0) * 100)}</div>
+                </div>
+              </div>
+            `).join("") || `<div class="bento-sub small" style="padding:26px 0;text-align:center;">Aucune alerte détectée</div>`}
           </div>
         </div>
 
-        <div class="card-flush">
-          <div class="card-flush-head"><h3 class="card-title">Principaux clients</h3></div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Client</th><th>Req.</th><th>DNS</th><th>Alertes</th></tr></thead>
-              <tbody>
-                ${(s.top_clients || []).map((c) => `
-                  <tr>
-                    <td class="mono">${esc(c.client)}</td>
-                    <td class="mono">${fmtNum(c.requests)}</td>
-                    <td class="mono">${fmtNum(c.dns)}</td>
-                    <td class="mono">${fmtNum(c.alerts)}</td>
-                  </tr>
-                `).join("") || `<tr><td colspan="4" class="muted">Aucun client</td></tr>`}
-              </tbody>
-            </table>
+        <!-- Card 5: Services (6 vertical pastel bars flush bottom + tilted tooltip) -->
+        <div class="bento-card flush-bottom">
+          <div class="bento-head">
+            <div class="bento-title-wrap"><h3 class="bento-title">Services moteur</h3></div>
+            <span class="pill-tag">${st?.mitm ? "MITM actif" : "Tunnel"}</span>
+          </div>
+          <div class="svc-bars-wrap">
+            <div class="svc-float-badge">
+              <div class="svc-float-title"><span class="live-dot inline ok"></span> Ferrox Engine</div>
+              <div class="svc-float-sub">${fmtCompact(st?.filter_domains || 0)} domaines · ${st?.rules_loaded ?? 0} règles</div>
+            </div>
+            ${svcBars.map(([lbl, on, colorCls, hPx, to]) => `
+              <div class="svc-bar-col ${on ? "" : "is-off"}" data-jump="${to}" title="${esc(lbl)} : ${on ? "actif" : "inactif"}">
+                <div class="svc-bar ${on ? colorCls : "off"}" style="height:${hPx}px;"></div>
+                <span class="svc-bar-lbl">${esc(lbl)}</span>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+
+        <!-- Card 6: Flux en direct (Messages style) -->
+        <div class="bento-card">
+          <div class="bento-head">
+            <div>
+              <h3 class="bento-title">Flux en direct</h3>
+              <div class="muted small">${fmtNum(t.requests)} req · ${fmtNum(t.active_connections)} actives</div>
+            </div>
+            <div class="bento-head-right">
+              <button class="circle-btn sm" data-jump="traffic" title="Rechercher"><span class="ico ico-sm" data-ico="search"></span></button>
+              <button class="circle-btn sm" data-jump="rules" title="Règles"><span class="ico ico-sm" data-ico="rules"></span></button>
+            </div>
+          </div>
+          <div class="live-strip">
+            <div class="live-strip-left">
+              <span class="live-dot inline ${state.paused ? "warn" : "ok"}"></span>
+              <b>${state.paused ? "PAUSE" : "LIVE"}</b>
+              <span class="muted mono">${fmtUptime(s.uptime_s)}</span>
+            </div>
+            <div class="live-strip-right">
+              <div class="avatars">
+                ${clients.slice(0, 3).map((c, idx) => `<span class="avatar-circle sm c${(idx % 4) + 1}">${esc(String(c.client).split(".").pop() || "?")}</span>`).join("")}
+              </div>
+              <span class="alert-count-circle" title="Alertes">${t.alerts > 99 ? "99+" : t.alerts}</span>
+            </div>
+          </div>
+          <div class="feed-list">
+            ${feed.map((r) => `
+              <div class="feed-row">
+                <span class="feed-icon">${esc(r.method.slice(0, 3))}</span>
+                <div style="min-width:0;">
+                  <div class="mono" style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.host)}</div>
+                  <div class="muted small mono">${esc(r.client)} · ${r.status || "—"}</div>
+                </div>
+                ${actionBadge(r.action)}
+              </div>
+            `).join("") || `<div class="muted small" style="padding:18px 0;text-align:center;">En attente de requêtes…</div>`}
           </div>
         </div>
       </div>
@@ -749,7 +915,7 @@
     const meta = PAGES[state.page];
     $("page-title").textContent = meta.title;
     $("page-subtitle").textContent = meta.sub;
-    document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === state.page));
+    document.querySelectorAll(".nav-tab, .chip").forEach((b) => b.classList.toggle("active", b.dataset.page === state.page));
 
     const view = $("view");
     const activeId = document.activeElement?.id;
@@ -816,20 +982,21 @@
       state.snapshot = snap;
       state.status = st;
 
-      $("version-label").textContent = `v${st.version || "0.2.0"}`;
-      $("uptime-pill").textContent = `Démarré depuis ${fmtUptime(snap.uptime_s)}`;
-      $("nav-alerts-count").textContent = fmtNum(snap.totals.alerts);
+      $("uptime-pill").textContent = `Ferrox · ${fmtUptime(snap.uptime_s)}`;
+      $("kpi-req").textContent = fmtCompact(snap.totals.requests);
+      $("kpi-req-sub").textContent = `${fmtNum(snap.totals.blocked)} bloquées`;
+      $("kpi-dns").textContent = fmtCompact(snap.totals.dns_queries);
+      const cachePct = snap.totals.dns_queries ? ((snap.totals.dns_cached / snap.totals.dns_queries) * 100).toFixed(0) : "0";
+      $("kpi-dns-sub").textContent = `${cachePct}% cache`;
+      $("kpi-rate").textContent = `${fmtBytes(state.rateDown)}/s`;
+      $("bell-dot").classList.toggle("hidden", snap.totals.alerts === 0);
       $("status-dot").className = "live-dot ok";
-      $("status-dot-wrap").className = "live-dot-wrap";
       $("status-label").textContent = "En direct";
-      $("status-sub").textContent = "";
 
       if (["overview", "traffic", "dns", "alerts"].includes(state.page)) render();
     } catch {
       $("status-dot").className = "live-dot danger";
-      $("status-dot-wrap").className = "live-dot-wrap danger";
       $("status-label").textContent = "Hors ligne";
-      $("status-sub").textContent = "Reconnexion…";
     }
   }
 
@@ -842,16 +1009,18 @@
     render();
   }
 
-  document.querySelectorAll(".nav-item").forEach((b) =>
+  document.querySelectorAll(".nav-tab, .chip").forEach((b) =>
     b.addEventListener("click", () => switchPage(b.dataset.page))
   );
+  $("brand-home")?.addEventListener("click", () => switchPage("overview"));
+  $("btn-alerts-bell")?.addEventListener("click", () => switchPage("alerts"));
+  $("btn-quick-filter")?.addEventListener("click", () => switchPage("filter"));
+  $("btn-quick-settings")?.addEventListener("click", () => switchPage("settings"));
 
   $("btn-pause").addEventListener("click", () => {
     state.paused = !state.paused;
     $("status-label").textContent = state.paused ? "En pause" : "En direct";
-    $("status-sub").textContent = state.paused ? "Ctrl+P pour reprendre" : "";
     $("status-dot").className = `live-dot ${state.paused ? "warn" : "ok"}`;
-    $("status-dot-wrap").className = `live-dot-wrap ${state.paused ? "warn" : ""}`;
   });
 
   $("btn-theme").addEventListener("click", () => {

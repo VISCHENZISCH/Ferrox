@@ -3,92 +3,102 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ferrox</title>
+  <title>Ferrox — Console Web</title>
   <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <div class="brand">
-        <img src="/assets/logo.svg" alt="Ferrox" class="brand-logo">
-        <div class="brand-meta">
-          <div class="brand-name">Ferrox</div>
-          <div class="brand-sub" id="version-label">v0.2.0</div>
-        </div>
+  <div class="bento-shell">
+    <header class="top-nav">
+      <div class="brand-pill" id="brand-home" title="Vue d'ensemble">
+        <span class="brand-icon-wrap">
+          <img src="/assets/logo.svg" alt="Ferrox" class="brand-logo">
+        </span>
+        <span class="brand-name">Ferrox</span>
       </div>
-      <div class="hdivider"></div>
 
-      <nav class="nav" id="nav">
-        <div class="nav-group-label">SURVEILLANCE</div>
-        <button class="nav-item active" data-page="overview">
-          <span class="ico" data-ico="overview"></span><span>Vue d'ensemble</span>
-        </button>
-        <button class="nav-item" data-page="traffic">
-          <span class="ico" data-ico="traffic"></span><span>Trafic web</span>
-        </button>
-        <button class="nav-item" data-page="dns">
-          <span class="ico" data-ico="dns"></span><span>DNS</span>
-        </button>
-        <button class="nav-item" data-page="alerts">
-          <span class="ico" data-ico="alert"></span><span>Alertes</span>
-          <span class="badge-count" id="nav-alerts-count">0</span>
-        </button>
-
-        <div class="nav-group-label">ANALYSE</div>
-        <button class="nav-item" data-page="history">
-          <span class="ico" data-ico="history"></span><span>Historique</span>
-        </button>
-        <button class="nav-item" data-page="rules">
-          <span class="ico" data-ico="rules"></span><span>Règles</span>
-        </button>
-
-        <div class="nav-group-label">CONFIGURATION</div>
-        <button class="nav-item" data-page="filter">
-          <span class="ico" data-ico="filter"></span><span>Filtrage</span>
-        </button>
-        <button class="nav-item" data-page="settings">
-          <span class="ico" data-ico="settings"></span><span>Paramètres</span>
-        </button>
+      <nav class="nav-pill-bar" id="nav" aria-label="Navigation principale">
+        <button class="nav-tab active" data-page="overview">Vue d'ensemble</button>
+        <button class="nav-tab" data-page="traffic">Trafic</button>
+        <button class="nav-tab" data-page="dns">DNS</button>
+        <button class="nav-tab" data-page="alerts">Alertes</button>
+        <button class="nav-tab" data-page="history">Historique</button>
+        <button class="nav-tab" data-page="settings">Paramètres</button>
       </nav>
 
-      <div class="sidebar-footer">
-        <div class="hdivider"></div>
-        <div class="sidebar-uptime">
-          <span class="muted small" id="uptime-pill">Démarré depuis —</span>
+      <div class="top-actions">
+        <button class="circle-btn" id="btn-alerts-bell" title="Voir les alertes">
+          <span class="ico ico-sm" data-ico="alert"></span>
+          <span class="bell-dot hidden" id="bell-dot"></span>
+        </button>
+        <button class="profile-pill" id="btn-pause" title="Mettre en pause / Reprendre (Ctrl+P)">
+          <div class="profile-meta">
+            <span class="profile-name" id="status-label">En direct</span>
+            <span class="profile-sub" id="uptime-pill">Ferrox · —</span>
+          </div>
+          <span class="profile-avatar">
+            <img src="/assets/logo.svg" alt="Ferrox">
+            <span class="live-dot ok" id="status-dot"></span>
+          </span>
+        </button>
+        <button class="circle-btn" id="btn-theme" title="Changer de thème (Ctrl+T)">
+          <span class="ico ico-sm" id="theme-ico" data-ico="sun"></span>
+        </button>
+      </div>
+    </header>
+
+    <section class="hero-row">
+      <div class="hero-left">
+        <div class="hero-eyebrow" id="page-subtitle">Vue d'ensemble</div>
+        <h1 class="hero-title-btn" id="hero-heading">
+          <span id="page-title">Proxy &amp; DNS Ferrox</span>
+          <span class="hero-caret" aria-hidden="true">▾</span>
+        </h1>
+      </div>
+
+      <div class="hero-kpis">
+        <div class="hero-kpi">
+          <div class="hero-kpi-lbl">Requêtes Web</div>
+          <div class="hero-kpi-val"><span id="kpi-req">0</span> <span class="hero-kpi-unit" id="kpi-req-sub">0 bloquées</span></div>
+        </div>
+        <div class="hero-kpi">
+          <div class="hero-kpi-lbl">Requêtes DNS</div>
+          <div class="hero-kpi-val"><span id="kpi-dns">0</span> <span class="hero-kpi-unit" id="kpi-dns-sub">0% cache</span></div>
+        </div>
+        <div class="hero-kpi">
+          <div class="hero-kpi-lbl">Débit réel</div>
+          <div class="hero-kpi-val"><span id="kpi-rate">0 o/s</span></div>
         </div>
       </div>
-    </aside>
+    </section>
 
-    <div class="vdivider"></div>
-
-    <main class="main">
-      <header class="topbar">
-        <div class="topbar-left">
-          <h1 class="page-title" id="page-title">Vue d'ensemble</h1>
-          <div class="page-sub" id="page-subtitle">Ce qui traverse le réseau, en direct</div>
+    <div class="chip-bar">
+      <div class="chip-list" id="chip-list">
+        <button class="chip active" data-page="overview">Tout</button>
+        <button class="chip" data-page="traffic">Trafic</button>
+        <button class="chip" data-page="dns">DNS</button>
+        <button class="chip" data-page="alerts">Alertes</button>
+        <button class="chip" data-page="history">Historique</button>
+        <button class="chip" data-page="filter">Filtrage</button>
+        <button class="chip" data-page="rules">Règles</button>
+      </div>
+      <div class="chip-tools">
+        <div class="search-pill" id="search-pill">
+          <span class="ico ico-sm" data-ico="search"></span>
+          <input type="text" id="global-search" placeholder="Hôte, client, URL…">
         </div>
-        <div class="topbar-right">
-          <div class="search-box">
-            <span class="ico ico-sm" data-ico="search"></span>
-            <input type="text" id="global-search" placeholder="Rechercher un hôte, un client, une URL">
-          </div>
-          <button class="live-pill" id="btn-pause" title="Mettre en pause / Reprendre (Ctrl+P)">
-            <span class="live-dot-wrap" id="status-dot-wrap"><span class="live-dot ok" id="status-dot"></span></span>
-            <span id="status-label">En direct</span>
-            <span class="muted small" id="status-sub"></span>
-          </button>
-          <button class="icon-btn" id="btn-theme" title="Changer de thème (Ctrl+T)">
-            <span class="ico" id="theme-ico" data-ico="sun"></span>
-          </button>
-        </div>
-      </header>
-      <div class="hdivider"></div>
+        <button class="circle-btn ghost-border" id="btn-quick-filter" title="Filtrage">
+          <span class="ico ico-sm" data-ico="sliders"></span>
+        </button>
+        <button class="circle-btn ghost-border" id="btn-quick-settings" title="Paramètres">
+          <span class="ico ico-sm" data-ico="settings"></span>
+        </button>
+      </div>
+    </div>
 
-      <div id="toast-container" class="toast-container"></div>
+    <div id="toast-container" class="toast-container"></div>
 
-      <section id="view" class="view"></section>
-    </main>
+    <main id="view" class="bento-main"></main>
   </div>
 
   <div id="auth-modal" class="modal hidden">
