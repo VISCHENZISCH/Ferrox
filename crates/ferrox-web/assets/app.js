@@ -292,7 +292,12 @@
         if (s.fill !== false) {
           const gid = `g-${id}-${k}`;
           const o = s.fillOpacity ?? 0.26;
-          defs.push(`<linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s.color}" stop-opacity="${o}"/><stop offset="0.6" stop-color="${s.color}" stop-opacity="${(o * 0.35).toFixed(3)}"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/></linearGradient>`);
+          const stops = s.fillStyle === "glow"
+            ? `<stop offset="0" stop-color="${s.color}" stop-opacity="${Math.min(0.95, o * 1.6).toFixed(3)}"/><stop offset="0.5" stop-color="${s.color}" stop-opacity="${(o * 0.55).toFixed(3)}"/><stop offset="1" stop-color="${s.color}" stop-opacity="0.02"/>`
+            : s.fillStyle === "solid"
+            ? `<stop offset="0" stop-color="${s.color}" stop-opacity="${(o * 1.05).toFixed(3)}"/><stop offset="1" stop-color="${s.color}" stop-opacity="${(o * 0.5).toFixed(3)}"/>`
+            : `<stop offset="0" stop-color="${s.color}" stop-opacity="${o}"/><stop offset="0.6" stop-color="${s.color}" stop-opacity="${(o * 0.35).toFixed(3)}"/><stop offset="1" stop-color="${s.color}" stop-opacity="0"/>`;
+          defs.push(`<linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">${stops}</linearGradient>`);
           body += `<path d="${line} L${W},${H} L0,${H} Z" fill="url(#${gid})"/>`;
           if (focusLines) {
             // Dans la période de pointe, l'aire devient pleine.
@@ -430,15 +435,21 @@
   }
 
   // Mini-histogramme des dernières mesures : barres HTML alignées sur les pixels.
-  function miniBars(points, key, color, count = 10) {
-    const pts = (points || []).slice(-count);
-    if (pts.length < 2) return `<div class="mini"></div>`;
-    const max = Math.max(1, ...pts.map((p) => Number(p[key] || 0)));
-    return `<div class="mini" style="--c:${color}">${pts.map((p, i) => {
-      const v = Number(p[key] || 0);
-      const h = v > 0 ? Math.max(8, Math.round((v / max) * 100)) : 0;
-      return `<i class="${v > 0 ? "" : "z"}${i === pts.length - 1 ? " last" : ""}" style="height:${h}%"></i>`;
-    }).join("")}</div>`;
+  // Mini-courbe lissée (aire remplie) pour la tendance récente d'une carte.
+  let sparkSeq = 0;
+  function miniBars(points, key, color, count = 32) {
+    const vals = (points || []).slice(-count).map((p) => Number(p[key] || 0));
+    if (vals.length < 2 || Math.max(...vals) <= 0) return `<div class="mini spark empty"></div>`;
+    const W = 120, H = 46, max = Math.max(1, ...vals);
+    const pts = vals.map((v, i) => [(i / (vals.length - 1)) * W, H - (v / max) * (H - 5) - 3]);
+    const line = smooth(pts, H);
+    const gid = `sp${++sparkSeq}`;
+    return `<div class="mini spark">
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+        <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity="0.34"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+        <path d="${line} L${W},${H} L0,${H} Z" fill="url(#${gid})"/>
+        <path d="${line}" fill="none" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg></div>`;
   }
 
   // Cartes d'indicateurs : icône et libellé, valeur, contexte, tendance récente.
@@ -758,12 +769,11 @@
             <div class="legend"><span><i style="background:var(--s1)"></i>Reçus</span><span><i style="background:var(--s2)"></i>Envoyés</span></div></div>
           ${timeChart({
             id: "bw",
-            type: "bars",
-            points: series.slice(-30),
+            points: series.slice(-40),
             height: 230,
             series: [
-              { key: "bytes_down", label: "Reçus", color: "var(--s1)" },
-              { key: "bytes_up", label: "Envoyés", color: "var(--s2)" },
+              { key: "bytes_down", label: "Reçus", color: "var(--s1)", fillStyle: "glow", fillOpacity: 0.3, width: 2 },
+              { key: "bytes_up", label: "Envoyés", color: "var(--s2)", fillStyle: "fade", fillOpacity: 0.24, width: 2 },
             ],
             yFmt: (v) => (v ? fmtBytes(v) : "0"),
             xLabel: (p) => hhmmss(p.t),
@@ -832,10 +842,13 @@
         ["HTTPS inspecté", `${fmtNum(https)} sur ${fmtNum(all.length)} récentes`, fmtPct(pct(https, all.length)), "var(--inspect)", null, "lock", pct(https, all.length)],
         ["Volume relayé", `↑ ${fmtBytes(t.bytes_up)} envoyés`, fmtBytes(t.bytes_up + t.bytes_down), "", "bytes", "download"],
       ], series)}
-      ${chartPanel(`<div><h3 class="panel-title">Requêtes par seconde</h3><div class="panel-sub">30 dernières secondes</div></div><div class="legend"><span><i style="background:var(--s1)"></i>Autorisées</span><span><i style="background:var(--block)"></i>Bloquées</span></div>`,
+      ${chartPanel(`<div><h3 class="panel-title">Requêtes par seconde</h3><div class="panel-sub">40 dernières secondes</div></div><div class="legend"><span><i style="background:var(--s1)"></i>Autorisées</span><span><i style="background:var(--block)"></i>Bloquées</span></div>`,
         timeChart({
-          id: "tr-histo", type: "bars", height: 150, points: series.slice(-30),
-          series: [{ key: "allowed", color: "var(--s1)" }, { key: "blocked", color: "var(--block)" }],
+          id: "tr-histo", height: 170, points: series.slice(-40),
+          series: [
+            { key: "allowed", color: "var(--s1)", fillStyle: "fade", fillOpacity: 0.34, width: 2 },
+            { key: "blocked", color: "var(--block)", fill: false, width: 1.8 },
+          ],
           xLabel: (p) => hhmmss(p.t),
           tip: (p) => tipHtml(hhmmss(p.t), `${fmtNum(p.requests)} req/s`, [["var(--s1)", "Autorisées", fmtNum(p.allowed)], ["var(--block)", "Bloquées", fmtNum(p.blocked)]]),
         }))}
@@ -876,10 +889,10 @@
         ["Servies du cache", plural(t.dns_cached, "réponse locale", "réponses locales"), fmtPct(pct(t.dns_cached, t.dns_queries)), "var(--s2)", null, "refresh", pct(t.dns_cached, t.dns_queries)],
         ["Latence amont", "moyenne hors cache", `${Math.round(avgLat)} ms`, "", null, "clock", clamp(avgLat / 2, 0, 100)],
       ], s.series || [])}
-      ${chartPanel(`<div><h3 class="panel-title">Requêtes DNS par seconde</h3><div class="panel-sub">30 dernières secondes</div></div>`,
+      ${chartPanel(`<div><h3 class="panel-title">Requêtes DNS par seconde</h3><div class="panel-sub">40 dernières secondes</div></div>`,
         timeChart({
-          id: "dns-histo", type: "bars", height: 150, points: (s.series || []).slice(-30),
-          series: [{ key: "dns", color: "var(--s2)" }],
+          id: "dns-histo", height: 170, points: (s.series || []).slice(-40),
+          series: [{ key: "dns", color: "var(--s2)", fillStyle: "solid", fillOpacity: 0.28, width: 2 }],
           xLabel: (p) => hhmmss(p.t),
           tip: (p) => tipHtml(hhmmss(p.t), `${fmtNum(p.dns)} req/s`, []),
         }))}
@@ -1044,8 +1057,8 @@
         <section class="panel c5">
           <div class="panel-head"><div><h3 class="panel-title">Alertes par période</h3><div class="panel-sub">Nombre d'alertes par intervalle</div></div></div>
           ${timeChart({
-            id: "hist-al", type: "bars", barRatio: 0.88, points: pts, height: 190,
-            series: [{ key: "alerts", color: "var(--block)" }],
+            id: "hist-al", points: pts, height: 190,
+            series: [{ key: "alerts", color: "var(--block)", fillStyle: "glow", fillOpacity: 0.3, width: 2 }],
             xLabel: lbl,
             tip: (p) => tipHtml(lbl(p), `${fmtNum(p.alerts)} alertes`, []),
           })}
