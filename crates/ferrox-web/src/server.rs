@@ -32,6 +32,7 @@ const LOGO_MARK_TPL: &str = include_str!("../assets/logo-mark.svg.tpl");
 const FONT_FIGTREE: &[u8] = include_bytes!("../assets/fonts/Figtree.ttf");
 const FONT_LOGO: &[u8] = include_bytes!("../assets/fonts/Unbounded.ttf");
 const FONT_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+const FONT_SECTION: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-SemiBold.ttf");
 
 fn brand_svg(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -241,6 +242,9 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
             }
             "/assets/fonts/Figtree.ttf" => return reply(StatusCode::OK, "font/ttf", FONT_FIGTREE),
             "/assets/fonts/Unbounded.ttf" => return reply(StatusCode::OK, "font/ttf", FONT_LOGO),
+            "/assets/fonts/IBMPlexMono-SemiBold.ttf" => {
+                return reply(StatusCode::OK, "font/ttf", FONT_SECTION)
+            }
             "/assets/fonts/JetBrainsMono-Regular.ttf" => {
                 return reply(StatusCode::OK, "font/ttf", FONT_MONO)
             }

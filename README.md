@@ -87,4 +87,4 @@ Service Linux : voir [packaging/ferroxd.service](packaging/ferroxd.service). His
 
 ## Licence
 
-MIT. Les polices Figtree et JetBrains Mono sont sous licence OFL. Les icônes et le logo ont été dessinés pour le projet ; les logos des technologies et des réseaux (page « À propos ») viennent de [Simple Icons](https://simpleicons.org) (CC0), les marques appartenant à leurs détenteurs.
+MIT. Les polices Figtree, Unbounded, IBM Plex Mono et JetBrains Mono sont sous licence OFL. Les icônes et le logo ont été dessinés pour le projet ; les logos des technologies et des réseaux (page « À propos ») viennent de [Simple Icons](https://simpleicons.org) (CC0), les marques appartenant à leurs détenteurs.
