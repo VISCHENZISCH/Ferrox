@@ -10,8 +10,9 @@
     filter: { title: "Filtrage", sub: "Listes, exceptions et types de fichiers" },
     rules: { title: "Règles", sub: "Détections personnalisées décrites en TOML" },
     settings: { title: "Paramètres", sub: "Écoute, interception, détection et journaux" },
+    about: { title: "À propos", sub: "Le projet, sa feuille de route et son auteur" },
   };
-  const ORDER = ["overview", "traffic", "dns", "alerts", "history", "filter", "rules", "settings"];
+  const ORDER = ["overview", "traffic", "dns", "alerts", "history", "filter", "rules", "settings", "about"];
 
   const KINDS = [
     ["beacon", "Balise C2"],
@@ -227,7 +228,7 @@
     const coords = {};
     if (stacked) {
       const slot = W / n;
-      const bw = Math.max(2, Math.min(28, Math.round(slot * 0.62)));
+      const bw = Math.max(2, Math.min(56, Math.round(slot * (opts.barRatio || 0.62))));
       const r = Math.min(4, bw / 2.5);
       const base = new Array(n).fill(0);
       const tops = new Array(n).fill(-1);
@@ -374,7 +375,7 @@
   }
 
   // Mini-histogramme des dernières mesures : barres HTML alignées sur les pixels.
-  function miniBars(points, key, color, count = 16) {
+  function miniBars(points, key, color, count = 10) {
     const pts = (points || []).slice(-count);
     if (pts.length < 2) return `<div class="mini"></div>`;
     const max = Math.max(1, ...pts.map((p) => Number(p[key] || 0)));
@@ -645,7 +646,7 @@
           ${timeChart({
             id: "bw",
             type: "bars",
-            points: series.slice(-60),
+            points: series.slice(-30),
             height: 230,
             series: [
               { key: "bytes_down", label: "Reçus", color: "var(--s1)" },
@@ -731,7 +732,7 @@
         ["Volume relayé", fmtBytes(t.bytes_up + t.bytes_down), "", "download"],
       ], `<h3 class="panel-title">Requêtes par seconde</h3><div class="legend"><span><i style="background:var(--s1)"></i>Autorisées</span><span><i style="background:var(--block)"></i>Bloquées</span></div>`,
         timeChart({
-          id: "tr-histo", type: "bars", height: 150, points: series,
+          id: "tr-histo", type: "bars", height: 150, points: series.slice(-30),
           series: [{ key: "allowed", color: "var(--s1)" }, { key: "blocked", color: "var(--block)" }],
           xLabel: (p) => hhmmss(p.t),
           tip: (p) => tipHtml(hhmmss(p.t), `${fmtNum(p.requests)} req/s`, [["var(--s1)", "Autorisées", fmtNum(p.allowed)], ["var(--block)", "Bloquées", fmtNum(p.blocked)]]),
@@ -774,7 +775,7 @@
         ["Latence amont moy.", `${Math.round(avgLat)} ms`, "", "clock"],
       ], `<h3 class="panel-title">Requêtes DNS par seconde</h3>`,
         timeChart({
-          id: "dns-histo", type: "bars", height: 150, points: s.series || [],
+          id: "dns-histo", type: "bars", height: 150, points: (s.series || []).slice(-30),
           series: [{ key: "dns", color: "var(--s2)" }],
           xLabel: (p) => hhmmss(p.t),
           tip: (p) => tipHtml(hhmmss(p.t), `${fmtNum(p.dns)} req/s`, []),
@@ -923,7 +924,7 @@
         <section class="panel c5">
           <div class="panel-head"><div><h3 class="panel-title">Alertes par période</h3><div class="panel-sub">Nombre d'alertes par intervalle</div></div></div>
           ${timeChart({
-            id: "hist-al", type: "bars", points: pts, height: 190,
+            id: "hist-al", type: "bars", barRatio: 0.88, points: pts, height: 190,
             series: [{ key: "alerts", color: "var(--block)" }],
             xLabel: lbl,
             tip: (p) => tipHtml(lbl(p), `${fmtNum(p.alerts)} alertes`, []),
@@ -1198,7 +1199,74 @@
   }
 
   /* ── Rendu ──────────────────────────────────────────────── */
-  const RENDER = { overview: renderOverview, traffic: renderTraffic, dns: renderDns, alerts: renderAlerts, history: renderHistory, filter: renderFilter, rules: renderRules, settings: renderSettings };
+  /* ── À propos ───────────────────────────────────────────── */
+  const CODENAMES = { "0.2": "Rempart" };
+  const TECH = [
+    ["rust", "Rust"], [null, "Tokio"], [null, "Hyper"], [null, "rustls"],
+    [null, "Hickory DNS"], ["sqlite", "SQLite"], ["html5", "HTML"], ["css", "CSS"], ["javascript", "JavaScript"],
+  ];
+  const NOW = [
+    ["traffic", "Proxy explicite et transparent, HTTP et HTTPS par SNI"],
+    ["dns", "DNS filtrant avec cache, DGA, tunnels et rafales NXDOMAIN"],
+    ["alert", "Détection : balises C2, exfiltration, User-Agent d'outils"],
+    ["rules", "Règles TOML personnalisées, rechargées à chaud"],
+    ["lock", "Contrôle d'accès : réseaux, ports CONNECT, auth Basic"],
+    ["history", "Historique SQLite, journaux ECS prêts pour un SIEM"],
+  ];
+  const NEXT = [
+    ["globe", "DNS chiffré : DoH et DoT, côté client et vers l'amont"],
+    ["pulse", "HTTP/3 et QUIC visibles par le proxy"],
+    ["file", "Décompression Brotli et zstd pour l'inspection"],
+    ["list", "Liste des suffixes publics, moins de faux positifs"],
+    ["shield", "État de détection conservé au redémarrage"],
+  ];
+  const LINKS = [
+    ["linkedin", "LinkedIn", "Félix TOVIGNAN", "https://www.linkedin.com/in/f%C3%A9lix-tovignan-95a22737a/"],
+    ["github", "GitHub", "VISCHENZISCH", "https://github.com/VISCHENZISCH"],
+    ["whatsapp", "WhatsApp", "+229 01 99 84 15 19", "https://wa.me/2290199841519"],
+  ];
+
+  function renderAbout() {
+    const v = state.status?.version || "";
+    const code = CODENAMES[v.split(".").slice(0, 2).join(".")];
+    const list = (items, cls) => `<ul class="about-list ${cls}">${items.map(([i, t]) => `<li>${ico(i, "about-li-ico")}<span>${esc(t)}</span></li>`).join("")}</ul>`;
+    return `
+      <section class="panel about-hero">
+        <img src="/assets/logo.svg" alt="" class="about-logo">
+        <div class="about-id">
+          <div class="about-name">Ferrox</div>
+          <div class="about-tag">Proxy web et DNS de surveillance réseau, en Rust, pour les labos et l'usage personnel.</div>
+          <div class="about-ver">${v ? `<span class="badge brand plain">v${esc(v)}</span>` : ""}${code ? `<span class="muted small">« ${esc(code)} »</span>` : ""}<span class="faint small">Licence MIT</span></div>
+        </div>
+        <div class="about-tech">${TECH.map(([logo, n]) => `<span class="tech">${logo ? `<img src="/assets/brand/${logo}.svg" alt="">` : ""}${esc(n)}</span>`).join("")}</div>
+      </section>
+
+      <div class="grid">
+        <section class="panel c6">
+          <div class="panel-head"><div><h3 class="panel-title">Aujourd'hui${v ? ` · v${esc(v)}` : ""}</h3><div class="panel-sub">Ce que fait Ferrox</div></div></div>
+          ${list(NOW, "now")}
+        </section>
+        <section class="panel c6">
+          <div class="panel-head"><div><h3 class="panel-title">Prochaines versions</h3><div class="panel-sub">Feuille de route</div></div></div>
+          ${list(NEXT, "next")}
+        </section>
+      </div>
+
+      <section class="panel about-author">
+        <div class="author-avatar">FT</div>
+        <div class="author-id">
+          <div class="author-name">Félix TOVIGNAN</div>
+          <div class="author-role">Spécialiste en cybersécurité · DevSecOps · Développeur de solutions de sécurité</div>
+        </div>
+        <div class="author-links">${LINKS.map(([logo, label, handle, href]) => `
+          <a class="author-link" href="${href}" target="_blank" rel="noopener noreferrer">
+            <img src="/assets/brand/${logo}.svg" alt="" class="${logo === "github" ? "brand-mono" : ""}">
+            <span><b>${esc(label)}</b><small>${esc(handle)}</small></span>
+          </a>`).join("")}</div>
+      </section>`;
+  }
+
+  const RENDER = { overview: renderOverview, traffic: renderTraffic, dns: renderDns, alerts: renderAlerts, history: renderHistory, filter: renderFilter, rules: renderRules, settings: renderSettings, about: renderAbout };
 
   function render(enter = false) {
     const meta = PAGES[state.page];
@@ -1295,6 +1363,7 @@
       state.online = true;
       updateChrome();
       if (LIVE_PAGES.includes(state.page)) render();
+      else if (state.page === "about" && st?.version && !$("view").querySelector(".about-ver .badge")) render();
     } catch {
       state.online = false;
       updateChrome();

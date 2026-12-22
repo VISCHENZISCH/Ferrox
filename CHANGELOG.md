@@ -5,8 +5,12 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVe
 
 ## [Non publié]
 
+### Ajouté
+- Page « À propos » : version, technologies, feuille de route, auteur et contacts.
+- Console : protection contre le DNS rebinding et les écritures d'un autre site.
+
 ### Modifié
-- Console web redessinée : barre latérale, indicateurs, courbes lissées et histogrammes avec infobulles, radar, jauge, carte de chaleur ; cartes en verre, rayons de 12 à 20 px ; police Figtree et logotype Unbounded.
+- Console web redessinée : barre latérale, indicateurs, courbes lissées et histogrammes avec infobulles, radar, jauge, carte de chaleur ; cartes en verre aux coins discrets (6 à 10 px) ; police Figtree et logotype Unbounded.
 
 ### Supprimé
 - Application de bureau (`ferrox`, crate `ferrox-desktop`) : Ferrox s'utilise désormais par la console web `ferrox-web` ou le service `ferroxd`.

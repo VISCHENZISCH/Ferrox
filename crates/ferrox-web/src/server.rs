@@ -33,6 +33,20 @@ const FONT_FIGTREE: &[u8] = include_bytes!("../assets/fonts/Figtree.ttf");
 const FONT_LOGO: &[u8] = include_bytes!("../assets/fonts/Unbounded.ttf");
 const FONT_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
 
+fn brand_svg(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "rust" => include_str!("../assets/brand/rust.svg"),
+        "sqlite" => include_str!("../assets/brand/sqlite.svg"),
+        "javascript" => include_str!("../assets/brand/javascript.svg"),
+        "html5" => include_str!("../assets/brand/html5.svg"),
+        "css" => include_str!("../assets/brand/css.svg"),
+        "github" => include_str!("../assets/brand/github.svg"),
+        "whatsapp" => include_str!("../assets/brand/whatsapp.svg"),
+        "linkedin" => include_str!("../assets/brand/linkedin.svg"),
+        _ => return None,
+    })
+}
+
 fn icon_svg(name: &str) -> Option<&'static str> {
     Some(match name {
         "overview" => include_str!("../assets/icons/overview.svg"),
@@ -238,6 +252,13 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
                     if let Some(svg) = icon_svg(name) {
                         return reply(StatusCode::OK, "image/svg+xml", svg);
                     }
+                }
+                if let Some(svg) = path
+                    .strip_prefix("/assets/brand/")
+                    .and_then(|s| s.strip_suffix(".svg"))
+                    .and_then(brand_svg)
+                {
+                    return reply(StatusCode::OK, "image/svg+xml", svg);
                 }
             }
         }
@@ -552,6 +573,19 @@ mod tests {
             assert!(icon_svg(name).is_some(), "missing icon {name}");
         }
         assert!(icon_svg("nonexistent").is_none());
+        for name in [
+            "rust",
+            "sqlite",
+            "javascript",
+            "html5",
+            "css",
+            "github",
+            "whatsapp",
+            "linkedin",
+        ] {
+            assert!(brand_svg(name).is_some(), "missing brand logo {name}");
+        }
+        assert!(brand_svg("../server").is_none());
     }
 
     #[test]
