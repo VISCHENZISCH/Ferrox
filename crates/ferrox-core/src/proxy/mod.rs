@@ -5,9 +5,10 @@ pub mod body;
 pub mod sni;
 
 use crate::access::{client_allowed, connect_port_allowed, BasicAuth, BypassCache, Cidr};
+use crate::destination::{is_internal_refusal, DestinationPolicy, InternalDestination};
 use crate::event::{now_ms, Action, Event, EventSink, HttpEvent, Scheme};
 use crate::filter::{normalize_host, BlockReason, Filter};
-use crate::http_client::{HttpsClient, ProxyBody};
+use crate::http_client::{GuardedClient, ProxyBody};
 use crate::tls::CertAuthority;
 use body::{Counted, EventGuard, Prepend};
 use bytes::Bytes;
@@ -35,7 +36,9 @@ const SNIFF_WAIT: Duration = Duration::from_secs(3);
 pub struct ProxyCtx {
     pub filter: Arc<Filter>,
     pub sink: EventSink,
-    pub client: HttpsClient,
+    pub client: GuardedClient,
+    /// Destinations permises ; `client` applique la même règle aux noms.
+    pub destinations: DestinationPolicy,
     pub ca: Option<Arc<CertAuthority>>,
     pub bypass: Vec<String>,
     /// Hôtes dont la poignée de main interceptée échoue à répétition (épinglage) :
@@ -45,6 +48,8 @@ pub struct ProxyCtx {
     pub allow: Vec<Cidr>,
     /// Ports acceptés pour CONNECT.
     pub connect_ports: Vec<u16>,
+    /// Ports acceptés en HTTP simple.
+    pub http_ports: Vec<u16>,
     /// Authentification Basic du proxy explicite.
     pub auth: Option<BasicAuth>,
     /// Plafond de connexions clientes simultanées.
@@ -330,6 +335,28 @@ fn simple(status: StatusCode, msg: &str) -> Response<ProxyBody> {
         .unwrap()
 }
 
+/// Retire les identifiants (`user@hôte`) : ils fausseraient le contrôle de l'hôte.
+fn strip_userinfo(authority: &str) -> &str {
+    authority.rsplit_once('@').map_or(authority, |(_, h)| h)
+}
+
+fn internal_block() -> BlockReason {
+    BlockReason {
+        reason: InternalDestination.to_string(),
+        category: "policy".into(),
+    }
+}
+
+/// Résout puis ouvre la connexion amont vers une adresse permise.
+async fn dial(
+    ctx: &ProxyCtx,
+    host: &str,
+    port: u16,
+) -> Result<TcpStream, Box<dyn std::error::Error + Send + Sync>> {
+    let addrs = ctx.destinations.resolve(host, port).await?;
+    Ok(TcpStream::connect(&addrs[..]).await?)
+}
+
 fn split_authority(auth: &str, default_port: u16) -> (String, u16) {
     let host = normalize_host(auth);
     let port = auth
@@ -449,6 +476,7 @@ async fn handle(
                 },
             ),
         };
+    let authority = strip_userinfo(&authority).to_string();
     let default_port = if scheme == "https" { 443 } else { 80 };
     let (host, port) = split_authority(&authority, default_port);
     let ev_scheme = if scheme == "https" {
@@ -471,6 +499,23 @@ async fn handle(
         return block_page(&host, &r);
     }
 
+    // Une session interceptée a déjà passé le contrôle du port au CONNECT.
+    if !matches!(mode, Mode::Mitm { .. }) {
+        let allowed = if scheme == "https" {
+            &ctx.connect_ports
+        } else {
+            &ctx.http_ports
+        };
+        if !allowed.contains(&port) {
+            let r = BlockReason {
+                reason: format!("port {port} non autorisé"),
+                category: "policy".into(),
+            };
+            emit_now(&ctx, ev, 403, Some(&r), start);
+            return block_page(&host, &r);
+        }
+    }
+
     // Taille approximative de la ligne de requête et des en-têtes.
     let header_up = (req.method().as_str().len() + path_q.len() + 12) as u64
         + req
@@ -486,6 +531,19 @@ async fn handle(
         Ok(u) => u,
         Err(_) => return simple(StatusCode::BAD_REQUEST, "URL invalide"),
     };
+    // L'hôte contrôlé plus haut doit être celui qui sera contacté.
+    if parts.uri.authority().map(|a| a.as_str()) != Some(authority.as_str()) {
+        return simple(StatusCode::BAD_REQUEST, "hôte invalide");
+    }
+    if parts
+        .uri
+        .host()
+        .is_some_and(|h| ctx.destinations.refuses_literal(h))
+    {
+        let r = internal_block();
+        emit_now(&ctx, ev, 403, Some(&r), start);
+        return block_page(&host, &r);
+    }
     parts.version = hyper::Version::HTTP_11;
     if !parts.headers.contains_key(header::HOST) {
         if let Ok(v) = HeaderValue::from_str(&authority) {
@@ -503,6 +561,11 @@ async fn handle(
     let resp =
         match tokio::time::timeout(ctx.response_timeout, ctx.client.request(upstream_req)).await {
             Ok(Ok(r)) => r,
+            Ok(Err(e)) if is_internal_refusal(&e) => {
+                let r = internal_block();
+                emit_now(&ctx, ev, 403, Some(&r), start);
+                return block_page(&host, &r);
+            }
             Ok(Err(e)) => {
                 ev.reason = Some(format!("amont : {e}"));
                 ev.bytes_up = header_up + up.load(Ordering::Relaxed);
@@ -629,7 +692,7 @@ async fn connect(
     let Some(auth) = req.uri().authority().map(|a| a.as_str().to_string()) else {
         return simple(StatusCode::BAD_REQUEST, "CONNECT sans autorité");
     };
-    let (host, port) = split_authority(&auth, 443);
+    let (host, port) = split_authority(strip_userinfo(&auth), 443);
     let mut ev = base_event(client, "CONNECT", Scheme::Tunnel, &host, port);
     ev.user_agent = header_str(req.headers(), header::USER_AGENT);
 
@@ -661,13 +724,13 @@ async fn connect(
     }
 
     // Connexion amont avant de répondre, pour renvoyer une vraie erreur 502.
-    let upstream = match tokio::time::timeout(
-        ctx.connect_timeout,
-        TcpStream::connect((host.as_str(), port)),
-    )
-    .await
-    {
+    let upstream = match tokio::time::timeout(ctx.connect_timeout, dial(&ctx, &host, port)).await {
         Ok(Ok(s)) => s,
+        Ok(Err(e)) if is_internal_refusal(e.as_ref()) => {
+            let r = internal_block();
+            emit_now(&ctx, ev, 403, Some(&r), start);
+            return block_page(&host, &r);
+        }
         Ok(Err(e)) => {
             ev.reason = Some(format!("connexion : {e}"));
             emit_now(&ctx, ev, 502, None, start);
@@ -859,13 +922,12 @@ async fn transparent_tls(mut stream: TcpStream, client: IpAddr, ctx: Arc<ProxyCt
         mitm(sni::Prefixed::new(buf, stream), client, host, port, ev, ctx).await;
         return;
     }
-    let upstream = match tokio::time::timeout(
-        ctx.connect_timeout,
-        TcpStream::connect((host.as_str(), port)),
-    )
-    .await
-    {
+    let upstream = match tokio::time::timeout(ctx.connect_timeout, dial(&ctx, &host, port)).await {
         Ok(Ok(s)) => s,
+        Ok(Err(e)) if is_internal_refusal(e.as_ref()) => {
+            emit_now(&ctx, ev, 403, Some(&internal_block()), start);
+            return;
+        }
         _ => {
             let mut ev = ev;
             ev.reason = Some("connexion amont impossible".into());

@@ -6,6 +6,12 @@ listen = "127.0.0.1:3128"
 allow = ["127.0.0.0/8", "::1/128"]
 # Ports de destination acceptés pour CONNECT (HTTPS).
 connect_ports = [443, 8443]
+# Ports de destination acceptés en HTTP simple.
+http_ports = [80, 8000, 8080, 8888]
+# Refuse les adresses internes (127.x, 10.x, 172.16.x, 192.168.x…), vérifiées après la résolution du nom.
+block_internal = true
+# Réseaux internes à laisser joignables à travers le proxy, par exemple ["192.168.1.0/24"].
+allow_internal = []
 max_connections = 4096
 connect_timeout_ms = 8000
 # Attente des en-têtes de réponse du serveur amont.

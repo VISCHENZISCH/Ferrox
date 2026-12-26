@@ -5,6 +5,16 @@ Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVe
 
 ## [Non publié]
 
+### Sécurité
+- Le proxy refuse par défaut les destinations internes (boucle locale, réseaux privés, lien local, plages réservées), vérifiées après la résolution du nom, dans tous les modes (`block_internal`, `allow_internal`).
+- Ports de destination limités aussi en HTTP simple (`http_ports`) ; un hôte ambigu (`user@hôte`, `Host` contenant un chemin) ne contourne plus le filtrage.
+- `config.toml` n'est plus lisible que par son propriétaire ; un fichier existant trop ouvert qui contient un secret est refermé au chargement (Unix).
+- La console ne reçoit plus le mot de passe du proxy ni le jeton.
+
+### Migration
+- Pour joindre un service local à travers Ferrox, ajoutez son réseau à `allow_internal`, par exemple `["192.168.1.0/24"]`.
+- Pour un site en HTTP simple sur un autre port que 80, 8000, 8080 ou 8888, ajoutez ce port à `http_ports`.
+
 ### Ajouté
 - Page « À propos » : version, technologies, feuille de route, auteur et contacts, avec les logos de marque fidèles.
 - Console : protection contre le DNS rebinding (en-tête Host) et contre les écritures d'un autre site (Origin), plus une limite de taille du corps des requêtes.

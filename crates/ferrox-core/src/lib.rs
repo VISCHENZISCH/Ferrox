@@ -7,6 +7,7 @@
 pub mod access;
 pub mod api;
 pub mod config;
+pub mod destination;
 pub mod detect;
 pub mod dns;
 pub mod engine;
@@ -15,6 +16,7 @@ pub mod filter;
 pub mod history;
 pub mod http_client;
 pub mod logger;
+pub mod private_file;
 pub mod proxy;
 pub mod stats;
 pub mod tls;

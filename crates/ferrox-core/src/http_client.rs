@@ -1,21 +1,45 @@
 //! Client HTTP/HTTPS amont (pool de connexions partagé).
 
+use crate::destination::{DestinationPolicy, GuardedResolver};
 use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Empty, Limited};
 use hyper_rustls::HttpsConnector;
-use hyper_util::client::legacy::{connect::HttpConnector, Client};
+use hyper_util::client::legacy::{
+    connect::{Connect, HttpConnector},
+    Client,
+};
 use hyper_util::rt::TokioExecutor;
 use std::time::Duration;
 
 pub type ProxyBody = BoxBody<Bytes, hyper::Error>;
 pub type HttpsClient = Client<HttpsConnector<HttpConnector>, ProxyBody>;
 
+/// Client du proxy : la destination est soumise à `policy` après la résolution du nom.
+/// Une adresse écrite directement dans l'URL ne passe pas par le résolveur : l'appelant la contrôle.
+pub type GuardedClient = Client<HttpsConnector<HttpConnector<GuardedResolver>>, ProxyBody>;
+
+pub fn build_guarded(connect_timeout: Duration, policy: DestinationPolicy) -> GuardedClient {
+    finish(
+        HttpConnector::new_with_resolver(GuardedResolver(policy)),
+        connect_timeout,
+    )
+}
+
 pub fn build() -> HttpsClient {
     build_with_timeout(Duration::from_secs(8))
 }
 
 pub fn build_with_timeout(connect_timeout: Duration) -> HttpsClient {
-    let mut http = HttpConnector::new();
+    finish(HttpConnector::new(), connect_timeout)
+}
+
+fn finish<R>(
+    mut http: HttpConnector<R>,
+    connect_timeout: Duration,
+) -> Client<HttpsConnector<HttpConnector<R>>, ProxyBody>
+where
+    HttpsConnector<HttpConnector<R>>: Connect + Clone,
+{
     http.enforce_http(false);
     http.set_nodelay(true);
     http.set_connect_timeout(Some(connect_timeout));

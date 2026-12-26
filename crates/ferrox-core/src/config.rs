@@ -1,7 +1,11 @@
 //! Configuration Ferrox (TOML) et chemins de l'application.
 
+use crate::private_file::{restrict_existing, write_private};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// Valeur affichée à la place d'un secret défini.
+pub const SECRET_MASK: &str = "********";
 
 /// Emplacements standards : configuration et données (CA, listes, journaux).
 #[derive(Clone, Debug)]
@@ -79,8 +83,48 @@ impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)?;
         let mut cfg: Config = toml::from_str(&text)?;
+        if cfg.has_secrets() {
+            restrict_existing(path);
+        }
         cfg.migrate();
         Ok(cfg)
+    }
+
+    fn has_secrets(&self) -> bool {
+        self.proxy.auth.is_some() || self.api.token.is_some()
+    }
+
+    /// Copie sans secret, pour l'affichage : chaque secret défini devient `SECRET_MASK`.
+    pub fn masked(&self) -> Self {
+        let mut c = self.clone();
+        if let Some(a) = &mut c.proxy.auth {
+            if !a.password.is_empty() {
+                a.password = SECRET_MASK.into();
+            }
+        }
+        if let Some(t) = &mut c.api.token {
+            if !t.is_empty() {
+                *t = SECRET_MASK.into();
+            }
+        }
+        c
+    }
+
+    /// Remet les secrets de `current` là où une copie masquée est revenue inchangée.
+    pub fn unmask_from(&mut self, current: &Config) {
+        if let Some(a) = &mut self.proxy.auth {
+            if a.password == SECRET_MASK {
+                a.password = current
+                    .proxy
+                    .auth
+                    .as_ref()
+                    .map(|c| c.password.clone())
+                    .unwrap_or_default();
+            }
+        }
+        if self.api.token.as_deref() == Some(SECRET_MASK) {
+            self.api.token = current.api.token.clone();
+        }
     }
 
     /// Met à jour les sources connues pour avoir changé d'adresse.
@@ -130,7 +174,8 @@ impl Config {
         }
         let text = toml::to_string_pretty(self)?;
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text)?;
+        // Le fichier peut contenir le mot de passe du proxy et le jeton de l'API.
+        write_private(&tmp, text.as_bytes())?;
         std::fs::rename(tmp, path)?;
         Ok(())
     }
@@ -151,6 +196,13 @@ pub struct ProxyConfig {
     pub allow: Vec<String>,
     /// Ports de destination acceptés pour CONNECT (relais SMTP, SSRF sinon).
     pub connect_ports: Vec<u16>,
+    /// Ports de destination acceptés pour les requêtes en HTTP simple.
+    pub http_ports: Vec<u16>,
+    /// Refuse les destinations internes (boucle locale, réseaux privés, lien local),
+    /// contrôlées après la résolution du nom.
+    pub block_internal: bool,
+    /// Réseaux internes tout de même joignables par le proxy (CIDR).
+    pub allow_internal: Vec<String>,
     /// Connexions clientes simultanées au maximum (tous écouteurs du proxy).
     pub max_connections: usize,
     /// Authentification Basic du proxy explicite (facultative).
@@ -182,6 +234,9 @@ impl Default for ProxyConfig {
             transparent_https: None,
             allow: default_allow(),
             connect_ports: vec![443, 8443],
+            http_ports: vec![80, 8000, 8080, 8888],
+            block_internal: true,
+            allow_internal: vec![],
             max_connections: 4096,
             auth: None,
             connect_timeout_ms: 8000,
@@ -565,6 +620,55 @@ impl Default for UiConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_secrets() -> Config {
+        let mut c = Config::default();
+        c.proxy.auth = Some(ProxyAuth {
+            user: "alice".into(),
+            password: "s3cret".into(),
+        });
+        c.api.token = Some("jeton".into());
+        c
+    }
+
+    #[test]
+    fn secrets_masked_then_restored() {
+        let current = with_secrets();
+        let mut back = current.masked();
+        assert_eq!(back.proxy.auth.as_ref().unwrap().password, SECRET_MASK);
+        assert_eq!(back.api.token.as_deref(), Some(SECRET_MASK));
+
+        // Renvoyée telle quelle : rien ne change. Modifiée ou vidée : la nouvelle valeur compte.
+        back.unmask_from(&current);
+        assert_eq!(back.proxy.auth.as_ref().unwrap().password, "s3cret");
+        assert_eq!(back.api.token.as_deref(), Some("jeton"));
+        let mut changed = current.masked();
+        changed.api.token = None;
+        changed.proxy.auth.as_mut().unwrap().password = "neuf".into();
+        changed.unmask_from(&current);
+        assert_eq!(changed.api.token, None);
+        assert_eq!(changed.proxy.auth.unwrap().password, "neuf");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_file_readable_by_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::env::temp_dir().join(format!("ferrox-cfg-{}.toml", std::process::id()));
+        let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        let open = || std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664));
+
+        with_secrets().save(&file).unwrap();
+        assert_eq!(mode(), 0o600);
+        // Un ancien fichier trop ouvert est refermé à la lecture, puis à l'écriture.
+        open().unwrap();
+        Config::load(&file).unwrap();
+        assert_eq!(mode(), 0o600);
+        open().unwrap();
+        with_secrets().save(&file).unwrap();
+        assert_eq!(mode(), 0o600);
+        std::fs::remove_file(&file).unwrap();
+    }
 
     #[test]
     fn detect_changes_apply_hot() {

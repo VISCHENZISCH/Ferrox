@@ -76,15 +76,18 @@ pub fn loopback() -> Vec<Cidr> {
 
 /// Analyse une liste de réseaux ; une liste vide revient à la boucle locale.
 pub fn parse_allow(list: &[String], what: &str) -> anyhow::Result<Vec<Cidr>> {
+    let out = parse_networks(list, what)?;
+    Ok(if out.is_empty() { loopback() } else { out })
+}
+
+/// Analyse une liste de réseaux, telle quelle (une liste vide reste vide).
+pub fn parse_networks(list: &[String], what: &str) -> anyhow::Result<Vec<Cidr>> {
     let mut out = Vec::with_capacity(list.len());
     for s in list.iter().filter(|s| !s.trim().is_empty()) {
         out.push(
             Cidr::parse(s)
                 .ok_or_else(|| anyhow::anyhow!("{what} : réseau autorisé invalide « {s} »"))?,
         );
-    }
-    if out.is_empty() {
-        out = loopback();
     }
     Ok(out)
 }

@@ -1,9 +1,10 @@
 //! Orchestration : démarre les écouteurs (proxy, DNS), le pipeline
 //! (statistiques, détection, journaux) et expose un instantané pour l'interface.
 
-use crate::access::{parse_allow, BasicAuth, BypassCache, Cidr};
+use crate::access::{parse_allow, parse_networks, BasicAuth, BypassCache, Cidr};
 use crate::api::{ApiCtx, EngineInfo};
 use crate::config::{Config, DetectConfig, FilterConfig, Paths};
+use crate::destination::DestinationPolicy;
 use crate::detect::rules::RuleSet;
 use crate::detect::Detector;
 use crate::dns::{self, DnsCtx};
@@ -62,6 +63,7 @@ pub fn parse_upstream(s: &str) -> Result<crate::dns::upstream::UpstreamKind, Str
 pub fn check_config(cfg: &Config) -> anyhow::Result<()> {
     parse_allow(&cfg.proxy.allow, "proxy")?;
     parse_allow(&cfg.dns.allow, "DNS")?;
+    parse_networks(&cfg.proxy.allow_internal, "proxy allow_internal")?;
     if cfg.proxy.enabled {
         resolve_addr(&cfg.proxy.listen)?;
         for a in [&cfg.proxy.transparent_http, &cfg.proxy.transparent_https]
@@ -203,12 +205,18 @@ impl Engine {
         let mut listeners = Vec::new();
         rt.block_on(async {
             if cfg.proxy.enabled {
+                let destinations = DestinationPolicy::new(
+                    cfg.proxy.block_internal,
+                    parse_networks(&cfg.proxy.allow_internal, "proxy allow_internal")?,
+                );
                 let ctx = Arc::new(ProxyCtx {
                     filter: filter.clone(),
                     sink: sink.clone(),
-                    client: crate::http_client::build_with_timeout(Duration::from_millis(
-                        cfg.proxy.connect_timeout_ms,
-                    )),
+                    client: crate::http_client::build_guarded(
+                        Duration::from_millis(cfg.proxy.connect_timeout_ms),
+                        destinations.clone(),
+                    ),
+                    destinations,
                     ca: ca.clone(),
                     bypass: cfg
                         .tls
@@ -223,6 +231,7 @@ impl Engine {
                     ),
                     allow: proxy_allow.clone(),
                     connect_ports: cfg.proxy.connect_ports.clone(),
+                    http_ports: cfg.proxy.http_ports.clone(),
                     auth,
                     slots: Arc::new(tokio::sync::Semaphore::new(
                         cfg.proxy.max_connections.max(1),

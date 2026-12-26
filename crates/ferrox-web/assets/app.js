@@ -1184,6 +1184,7 @@
           <div class="form-grid">
             ${field("Adresse d'écoute", "cfg-proxy-listen", c.proxy.listen, "mono")}
             ${field("Réseaux autorisés", "cfg-proxy-allow", (c.proxy.allow || []).join(", "), "mono", "CIDR séparés par des virgules")}
+            ${field("Réseaux internes joignables", "cfg-proxy-internal", (c.proxy.allow_internal || []).join(", "), "mono placeholder='aucun'", "Bloqués par défaut. CIDR séparés par des virgules")}
             ${field("Transparent HTTP", "cfg-tr-http", c.proxy.transparent_http, "mono placeholder='désactivé'")}
             ${field("Transparent HTTPS", "cfg-tr-https", c.proxy.transparent_https, "mono placeholder='désactivé'")}
           </div>
@@ -1317,6 +1318,7 @@
         next.proxy.transparent_http = v("cfg-tr-http") || null;
         next.proxy.transparent_https = v("cfg-tr-https") || null;
         next.proxy.allow = csv($("cfg-proxy-allow").value);
+        next.proxy.allow_internal = csv($("cfg-proxy-internal").value);
         next.dns.enabled = $("cfg-dns-en").checked;
         next.dns.listen = v("cfg-dns-listen");
         next.dns.upstreams = csv($("cfg-dns-up").value);

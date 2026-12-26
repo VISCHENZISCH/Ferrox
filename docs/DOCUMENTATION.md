@@ -63,6 +63,9 @@ Appliqué à tous les écouteurs du proxy, juste après l'acceptation de la conn
 - **Plafond de connexions** (`max_connections`, 4 096) : au-delà, les nouvelles connexions sont fermées.
 - **Authentification Basic** (`[proxy.auth]`, facultative, proxy explicite seulement) : sans en-tête `Proxy-Authorization` valide, réponse `407` avec `Proxy-Authenticate: Basic realm="Ferrox"`. La comparaison se fait en temps constant. Les requêtes déchiffrées par interception ne la redemandent pas : elle a été vérifiée sur le CONNECT.
 
+- **Destinations internes** (`block_internal`, actif par défaut, `destination.rs`) : la boucle locale, les réseaux privés, le lien local, le CGNAT et les plages réservées sont refusés, en IPv4 comme en IPv6. Le contrôle porte sur l'adresse obtenue après la résolution du nom, et la connexion se fait vers cette même adresse. Réponse `403`, motif `adresse interne non autorisée`, catégorie `policy`. `allow_internal` liste les réseaux internes tout de même joignables.
+- **Ports en HTTP simple** (`http_ports`) : 80, 8000, 8080 et 8888 par défaut ; sinon `403`, motif `port <n> non autorisé`.
+
 ### 2.1 Proxy explicite (`[proxy] listen`, 127.0.0.1:3128 par défaut)
 
 - **Requête HTTP en forme absolue** (`GET http://hôte/chemin`) : l'hôte et le port sont extraits de l'URI, la requête est filtrée puis relayée.
@@ -272,6 +275,7 @@ Si `[log] syslog = "hôte:port"`, chaque ligne est aussi envoyée en UDP au form
 | 400 | `Host` absent (transparent HTTP), URL reconstruite invalide, CONNECT sans autorité | texte |
 | 403 | domaine, extension, type MIME ou signature bloqué | page HTML « Accès bloqué » avec motif et catégorie |
 | 403 | CONNECT vers un port absent de `connect_ports` | texte |
+| 403 | destination interne, ou port absent de `http_ports` | page HTML « Accès bloqué » |
 | 407 | authentification Basic absente ou incorrecte (si `[proxy.auth]` est défini) | texte, en-tête `Proxy-Authenticate` |
 | 405 | CONNECT reçu sur l'écouteur transparent ou dans une session interceptée | texte |
 | 502 | amont injoignable, connexion CONNECT refusée, erreur de lecture du début du corps | texte |
@@ -317,7 +321,7 @@ Fichier TOML, créé avec les valeurs par défaut au premier lancement. Toute cl
 | macOS | `~/Library/Application Support/org.ferrox.Ferrox/config.toml` | `~/Library/Application Support/org.ferrox.Ferrox` |
 | Windows | `%APPDATA%\ferrox\Ferrox\config\config.toml` | `%APPDATA%\ferrox\Ferrox\data` |
 
-L'enregistrement passe par un fichier `config.toml.tmp` renommé ensuite. Au chargement, l'ancienne adresse de la liste URLhaus (`urlhaus.abuse.ch/downloads/hostfile`) est remplacée automatiquement par son miroir.
+L'enregistrement passe par un fichier `config.toml.tmp` renommé ensuite, lisible par son seul propriétaire (0600 sous Unix, droits restreints sous Windows). Sous Unix, un fichier existant qui contient un secret et reste ouvert à d'autres comptes est refermé au chargement. L'API de la console remplace le mot de passe du proxy et le jeton par `********` ; renvoyée telle quelle, cette valeur ne modifie pas le secret. Au chargement, l'ancienne adresse de la liste URLhaus (`urlhaus.abuse.ch/downloads/hostfile`) est remplacée automatiquement par son miroir.
 
 ### `[proxy]`
 
@@ -329,6 +333,9 @@ L'enregistrement passe par un fichier `config.toml.tmp` renommé ensuite. Au cha
 | `transparent_https` | absent | écouteur transparent HTTPS par SNI, par exemple `"0.0.0.0:8443"` |
 | `allow` | `["127.0.0.0/8", "::1/128"]` | réseaux clients autorisés (CIDR ou adresse seule) ; vide = boucle locale |
 | `connect_ports` | `[443, 8443]` | ports de destination acceptés pour CONNECT |
+| `http_ports` | `[80, 8000, 8080, 8888]` | ports de destination acceptés en HTTP simple |
+| `block_internal` | `true` | refuse les destinations internes, après résolution du nom |
+| `allow_internal` | `[]` | réseaux internes joignables malgré `block_internal` (CIDR) |
 | `max_connections` | `4096` | connexions clientes simultanées, tous écouteurs du proxy |
 | `auth` | absent | table `[proxy.auth]` avec `user` et `password` : authentification Basic du proxy explicite |
 | `connect_timeout_ms` | `8000` | délai de connexion TCP vers l'amont |
@@ -478,7 +485,7 @@ Raccourcis de l'application : `Ctrl+1` à `Ctrl+6` (pages ; les touches de la ra
 
 **Sécurité et exposition**
 
-- CONNECT est limité par port, pas par adresse : avec `connect_ports` par défaut, un client autorisé peut encore joindre un service HTTPS du réseau local ou de la machine Ferrox.
+- Le mot de passe du proxy et le jeton sont en clair dans `config.toml`, protégés par les droits du fichier.
 - L'authentification Basic transite en clair entre le client et le proxy : à réserver à un réseau de confiance.
 
 **Couverture protocolaire**

@@ -340,7 +340,7 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
             let rules_file = state.paths.rules_file(&cfg.detect);
             let restart_needed = state.initial_config.restart_needed(&cfg);
             json(&serde_json::json!({
-                "config": cfg,
+                "config": cfg.masked(),
                 "config_file": state.paths.config_file.display().to_string(),
                 "data_dir": state.paths.data_dir.display().to_string(),
                 "ca_exists": ca_cert.exists(),
@@ -354,10 +354,12 @@ async fn route(req: Request<Incoming>, state: Arc<WebState>) -> Response<Body> {
                 Ok(b) => b,
                 Err((st, msg)) => return error(st, &msg),
             };
-            let next: Config = match serde_json::from_slice(&body) {
+            let mut next: Config = match serde_json::from_slice(&body) {
                 Ok(c) => c,
                 Err(e) => return error(StatusCode::BAD_REQUEST, &format!("JSON invalide : {e}")),
             };
+            // Un secret renvoyé masqué par la console n'a pas été modifié.
+            next.unmask_from(&state.config.read());
             if let Err(e) = check_config(&next) {
                 return error(StatusCode::BAD_REQUEST, &e.to_string());
             }
@@ -566,6 +568,73 @@ mod tests {
         assert!(token_ok("s3cret", Some(&h)));
         assert!(!token_ok("wrong", Some(&h)));
         assert!(!token_ok("s3cret", None));
+    }
+
+    #[test]
+    fn config_api_never_returns_secrets() {
+        use ferrox_core::config::{ProxyAuth, SECRET_MASK};
+        use std::io::{Read, Write};
+
+        let dir = std::env::temp_dir().join(format!("ferrox-web-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths {
+            config_file: dir.join("config.toml"),
+            data_dir: dir.clone(),
+        };
+        let mut cfg = Config::default();
+        cfg.proxy.enabled = false;
+        cfg.dns.enabled = false;
+        cfg.filter.lists.clear();
+        cfg.proxy.auth = Some(ProxyAuth {
+            user: "alice".into(),
+            password: "mdp-du-proxy".into(),
+        });
+        cfg.api.token = Some("jeton-secret".into());
+        let state = Arc::new(WebState {
+            engine: Engine::start(&cfg, &paths).unwrap(),
+            config: RwLock::new(cfg.clone()),
+            initial_config: cfg.clone(),
+            paths: paths.clone(),
+            allow: ferrox_core::access::loopback(),
+            token: cfg.api.token.clone(),
+        });
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        rt.spawn(serve(listener, state));
+
+        let call = |method: &str, body: &str| {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(
+                s,
+                "{method} /api/v1/config HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+                 Authorization: Bearer jeton-secret\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+            out.split_once("\r\n\r\n").unwrap().1.to_string()
+        };
+
+        let got = call("GET", "");
+        assert!(!got.contains("mdp-du-proxy") && !got.contains("jeton-secret"));
+        assert!(got.contains(SECRET_MASK));
+
+        // La console renvoie la configuration masquée : les secrets enregistrés restent.
+        let doc: serde_json::Value = serde_json::from_str(&got).unwrap();
+        call("PUT", &doc["config"].to_string());
+        let saved = Config::load(&paths.config_file).unwrap();
+        assert_eq!(saved.proxy.auth.unwrap().password, "mdp-du-proxy");
+        assert_eq!(saved.api.token.as_deref(), Some("jeton-secret"));
+        drop(rt);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

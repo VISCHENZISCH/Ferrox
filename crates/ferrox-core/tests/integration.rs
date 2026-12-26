@@ -34,6 +34,9 @@ fn temp_dir() -> PathBuf {
 fn base_config() -> Config {
     let mut c = Config::default();
     c.proxy.listen = "127.0.0.1:0".into();
+    // Les serveurs factices sont sur la boucle locale, sur des ports quelconques.
+    c.proxy.allow_internal = vec!["127.0.0.0/8".into()];
+    c.proxy.http_ports = (1..=u16::MAX).collect();
     c.dns.listen = "127.0.0.1:0".into();
     c.dns.enabled = false;
     c.filter.lists.clear();
@@ -246,6 +249,95 @@ fn connect_limited_to_allowed_ports() {
     s.write_all(b"pong").unwrap();
     s.read_exact(&mut buf).unwrap();
     assert_eq!(&buf, b"pong");
+}
+
+#[test]
+fn internal_destinations_refused_by_default() {
+    let port = http_server().port();
+    let mut cfg = base_config();
+    cfg.proxy.allow_internal.clear();
+    cfg.proxy.connect_ports = vec![443, port];
+    let (engine, _d) = start(&cfg);
+    let proxy = addr_of(&engine, "Proxy");
+
+    // Adresse écrite telle quelle, nom qui se résout en interne, identifiants dans l'URL,
+    // IPv4 dans une adresse IPv6, adresse en décimal.
+    let hosts = [
+        "127.0.0.1",
+        "localhost",
+        "x@127.0.0.1",
+        "[::ffff:127.0.0.1]",
+        "2130706433",
+    ];
+    for h in hosts {
+        let r = get(proxy, &format!("http://{h}:{port}/"), "");
+        assert_eq!(status(&r), 403, "GET {h} : {r}");
+        assert!(r.contains("adresse interne"), "GET {h} : {r}");
+
+        let mut s = connect(proxy);
+        write!(s, "CONNECT {h}:{port} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let r = read_response(&mut s);
+        assert_eq!(status(&r), 403, "CONNECT {h} : {r}");
+    }
+
+    // Chaque refus est journalisé comme un blocage.
+    let blocked = || {
+        engine
+            .snapshot(ferrox_core::SnapshotOpts {
+                recent: 0,
+                alerts: 0,
+                series: 0,
+                top: 0,
+            })
+            .totals
+            .blocked
+    };
+    assert!(
+        wait_for(|| blocked() == 2 * hosts.len() as u64),
+        "{}",
+        blocked()
+    );
+}
+
+#[test]
+fn transparent_mode_refuses_internal_destinations() {
+    let port = http_server().port();
+    let mut cfg = base_config();
+    cfg.proxy.allow_internal.clear();
+    cfg.proxy.transparent_http = Some("127.0.0.1:0".into());
+    let (engine, _d) = start(&cfg);
+    let proxy = addr_of(&engine, "Transparent HTTP");
+
+    for (host, expected) in [
+        (format!("127.0.0.1:{port}"), 403),
+        (format!("localhost:{port}"), 403),
+        // Un en-tête Host piégé ne doit pas contourner le contrôle.
+        (format!("127.0.0.1:{port}/x"), 400),
+    ] {
+        let mut s = connect(proxy);
+        write!(
+            s,
+            "GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let r = read_response(&mut s);
+        assert_eq!(status(&r), expected, "{host} : {r}");
+    }
+}
+
+#[test]
+fn plain_http_limited_to_allowed_ports() {
+    let upstream = http_server();
+    let mut cfg = base_config();
+    cfg.proxy.http_ports = vec![80];
+    let (engine, _d) = start(&cfg);
+    let r = get(
+        addr_of(&engine, "Proxy"),
+        &format!("http://{upstream}/"),
+        "",
+    );
+    assert_eq!(status(&r), 403, "{r}");
+    assert!(r.contains("non autorisé"), "{r}");
 }
 
 #[test]

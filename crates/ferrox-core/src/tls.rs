@@ -4,6 +4,7 @@
 //! Les certificats feuilles sont signés à la volée et mis en cache par nom d'hôte ;
 //! une seule clé feuille est partagée, ce qui évite une génération de clé par site.
 
+use crate::private_file::write_private;
 use dashmap::DashMap;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
@@ -197,48 +198,6 @@ fn fxhash(s: &str) -> u64 {
         h = h.wrapping_mul(0x100000001b3);
     }
     h
-}
-
-fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        f.write_all(data)
-    }
-    #[cfg(windows)]
-    {
-        std::fs::write(path, data)?;
-        restrict_windows_acl(path);
-        Ok(())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        std::fs::write(path, data)
-    }
-}
-
-/// Sous Windows : retire l'héritage des droits et ne laisse l'accès qu'à l'utilisateur courant,
-/// aux administrateurs et au système.
-#[cfg(windows)]
-fn restrict_windows_acl(path: &Path) {
-    let user = std::env::var("USERNAME").unwrap_or_default();
-    let mut cmd = std::process::Command::new("icacls");
-    cmd.arg(path).arg("/inheritance:r");
-    if !user.is_empty() {
-        cmd.arg("/grant:r").arg(format!("{user}:F"));
-    }
-    cmd.args(["/grant:r", "*S-1-5-18:F", "/grant:r", "*S-1-5-32-544:F"]);
-    match cmd.output() {
-        Ok(o) if o.status.success() => {}
-        _ => tracing::warn!("icacls : droits de {} non restreints", path.display()),
-    }
 }
 
 fn pem_to_der(pem: &str) -> anyhow::Result<CertificateDer<'static>> {
